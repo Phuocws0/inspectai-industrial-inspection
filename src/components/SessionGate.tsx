@@ -29,6 +29,7 @@ export function SessionGate({ children }: { children: React.ReactNode }) {
   const [name, setName] = useState('');
   const [setupKey, setSetupKey] = useState('');
   const [setup, setSetup] = useState(false);
+  const [showServer, setShowServer] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -273,27 +274,29 @@ export function SessionGate({ children }: { children: React.ReactNode }) {
                 onSubmitEditing={() => void submit()}
               />
 
-              <View
-                style={[
-                  styles.serverBox,
-                  { backgroundColor: colors.canvasSubtle, borderColor: colors.border },
-                ]}
-              >
-                <Input
-                  testID="login-backend"
-                  label={vi ? 'Máy chủ FastAPI (Backend URL)' : 'Workspace Server URL'}
-                  value={base}
-                  onChangeText={setBackend}
-                  autoCapitalize="none"
-                  keyboardType="url"
-                  disabled={busy}
-                  helperText={
-                    vi
-                      ? 'Trên điện thoại, nhập IP LAN của máy chạy backend (ví dụ http://192.168.1.20:8001).'
-                      : 'On mobile devices, use the LAN IP of the host running FastAPI.'
-                  }
-                />
-              </View>
+      {showServer ? (
+                <View
+                  style={[
+                    styles.serverBox,
+                    { backgroundColor: colors.canvasSubtle, borderColor: colors.border },
+                  ]}
+                >
+                  <Input
+                    testID="login-backend"
+                    label={vi ? 'Máy chủ FastAPI (Backend URL)' : 'Workspace Server URL'}
+                    value={base}
+                    onChangeText={setBackend}
+                    autoCapitalize="none"
+                    keyboardType="url"
+                    disabled={busy}
+                    helperText={
+                      vi
+                        ? 'Dành cho môi trường tự host hoặc điện thoại kết nối qua IP LAN.'
+                        : 'For self-hosted deployments or mobile devices connecting over LAN.'
+                    }
+                  />
+                </View>
+              ) : null}
 
               {error ? (
                 <Alert
@@ -326,28 +329,45 @@ export function SessionGate({ children }: { children: React.ReactNode }) {
 
               <Separator />
 
-              <Button
-                variant="outline"
-                size="sm"
-                fullWidth
-                disabled={busy}
-                onPress={
-                  setup
-                    ? () => {
-                        setSetup(false);
-                        setError('');
-                      }
-                    : checkSetup
-                }
-              >
-                {setup
-                  ? vi
-                    ? 'Quay lại đăng nhập'
-                    : 'Back to sign in'
-                  : vi
-                    ? 'Thiết lập lần đầu / Kiểm tra backend'
-                    : 'First-time setup / Check backend'}
-              </Button>
+              <View style={styles.utilityRow}>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={busy}
+                  onPress={
+                    setup
+                      ? () => {
+                          setSetup(false);
+                          setError('');
+                        }
+                      : checkSetup
+                  }
+                >
+                  {setup
+                    ? vi
+                      ? 'Quay lại đăng nhập'
+                      : 'Back to sign in'
+                    : vi
+                      ? 'Thiết lập lần đầu / Kiểm tra backend'
+                      : 'First-time setup / Check backend'}
+                </Button>
+
+                <Button
+                  testID="toggle-server-config"
+                  variant="ghost"
+                  size="sm"
+                  disabled={busy}
+                  onPress={() => setShowServer((prev) => !prev)}
+                >
+                  {showServer
+                    ? vi
+                      ? 'Ẩn máy chủ'
+                      : 'Hide server'
+                    : vi
+                      ? 'Đổi máy chủ'
+                      : 'Server settings'}
+                </Button>
+              </View>
             </CardContent>
           </Card>
         </View>
@@ -509,5 +529,12 @@ const styles = StyleSheet.create({
     padding: 12,
     borderRadius: RADIUS.lg,
     borderWidth: 1,
+  },
+  utilityRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: 4,
   },
 });

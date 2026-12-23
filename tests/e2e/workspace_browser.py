@@ -23,6 +23,8 @@ def log_errors(page):
 
 
 def fill_login(page, email):
+    if not page.get_by_test_id('login-backend').is_visible():
+        page.get_by_test_id('toggle-server-config').click()
     page.get_by_test_id('login-backend').fill(args.backend)
     page.get_by_test_id('login-email').fill(email)
     page.get_by_test_id('login-password').fill(password)
