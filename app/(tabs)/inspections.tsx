@@ -1480,14 +1480,22 @@ export default function InspectionsScreen(): React.JSX.Element {
           {filteredReports.length === 0 ? (
             <EmptyState
               title={
-                lang === 'vi'
-                  ? 'Không có biên bản nào khớp bộ lọc'
-                  : 'No inspection reports match your filters'
+                inspections.length === 0 && !hasActiveReportFilters
+                  ? lang === 'vi'
+                    ? 'Chưa có biên bản kiểm định nào'
+                    : 'No inspection certificates issued yet'
+                  : lang === 'vi'
+                    ? 'Không có biên bản nào khớp bộ lọc'
+                    : 'No inspection reports match your filters'
               }
               description={
-                lang === 'vi'
-                  ? 'Hãy xóa từ khóa tìm kiếm, đổi trạng thái lọc hoặc tạo lượt kiểm tra thị giác mới.'
-                  : 'Try clearing your search terms, changing the status filter, or start a new visual inspection.'
+                inspections.length === 0 && !hasActiveReportFilters
+                  ? lang === 'vi'
+                    ? 'Thực hiện lượt kiểm định AI thực tế và ký xác nhận QC để phát hành chứng nhận truy vết đầu tiên.'
+                    : 'Run a trained AI visual inspection and complete QC sign-off to issue your first traceable certificate.'
+                  : lang === 'vi'
+                    ? 'Hãy xóa từ khóa tìm kiếm, đổi trạng thái lọc hoặc tạo lượt kiểm tra thị giác mới.'
+                    : 'Try clearing your search terms, changing the status filter, or start a new visual inspection.'
               }
               icon={<FileSearch size={20} color={colors.mutedForeground} />}
               action={
@@ -1500,7 +1508,7 @@ export default function InspectionsScreen(): React.JSX.Element {
                   <Button
                     variant="default"
                     size="sm"
-                    onPress={() => router.push('/inspect')}
+                    onPress={() => router.push('/trained-inspection')}
                   >
                     {t('dashboard.quickInspect')}
                   </Button>

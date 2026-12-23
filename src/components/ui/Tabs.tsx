@@ -274,6 +274,96 @@ export function SegmentedTabs<T extends string = string>({
   );
 }
 
+export interface ButtonTabItem<T extends string = string> {
+  value: T;
+  label: string;
+  testID?: string;
+  disabled?: boolean;
+}
+
+export interface ButtonTabStripProps<T extends string = string> {
+  items: ButtonTabItem<T>[];
+  value: T;
+  onValueChange: (next: T) => void;
+  disabled?: boolean;
+  style?: StyleProp<ViewStyle>;
+}
+
+/**
+ * Enterprise horizontal tab bar that preserves `accessibilityRole="button"`
+ * for full screen-reader and E2E button-role compatibility while presenting
+ * a unified, low-noise sub-navigation surface.
+ */
+export function ButtonTabStrip<T extends string = string>({
+  items,
+  value,
+  onValueChange,
+  disabled = false,
+  style,
+}: ButtonTabStripProps<T>): React.JSX.Element {
+  const { colors, shadows } = useTheme();
+  const [hoveredKey, setHoveredKey] = useState<string | null>(null);
+
+  return (
+    <View
+      style={[
+        styles.buttonStrip,
+        {
+          backgroundColor: colors.secondary,
+          borderColor: colors.border,
+        },
+        style,
+      ]}
+    >
+      {items.map((item) => {
+        const active = item.value === value;
+        const itemDisabled = disabled || Boolean(item.disabled);
+        const hovered = hoveredKey === item.value;
+        return (
+          <Pressable
+            key={item.value}
+            testID={item.testID}
+            accessibilityRole="button"
+            accessibilityLabel={item.label}
+            accessibilityState={{ selected: active, disabled: itemDisabled }}
+            disabled={itemDisabled}
+            onPress={() => onValueChange(item.value)}
+            onHoverIn={() => setHoveredKey(item.value)}
+            onHoverOut={() => setHoveredKey((prev) => (prev === item.value ? null : prev))}
+            style={[
+              styles.buttonStripItem,
+              active ? shadows.xs : undefined,
+              {
+                backgroundColor: active
+                  ? colors.card
+                  : hovered && !itemDisabled
+                    ? colors.hover
+                    : 'transparent',
+                borderColor: active ? colors.border : 'transparent',
+                opacity: itemDisabled ? 0.5 : 1,
+              },
+              Platform.OS === 'web' && !itemDisabled ? styles.webPointer : undefined,
+            ]}
+          >
+            <Text
+              numberOfLines={1}
+              style={[
+                TYPOGRAPHY.label,
+                {
+                  color: active ? colors.primary : colors.mutedForeground,
+                  fontWeight: active ? '600' : '500',
+                },
+              ]}
+            >
+              {item.label}
+            </Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   tabsRoot: {
     gap: 12,
@@ -288,6 +378,26 @@ const styles = StyleSheet.create({
     borderRadius: RADIUS.lg,
     borderWidth: 1,
     gap: 2,
+  },
+  buttonStrip: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    maxWidth: '100%',
+    padding: 4,
+    borderRadius: RADIUS.lg,
+    borderWidth: 1,
+    gap: 4,
+  },
+  buttonStripItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 13,
+    paddingVertical: 7,
+    borderRadius: RADIUS.md,
+    borderWidth: 1,
   },
   trigger: {
     flexDirection: 'row',

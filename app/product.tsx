@@ -4,7 +4,7 @@ import { StyleSheet, Text, View, Platform, useWindowDimensions } from 'react-nat
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { AppShell } from '@/components/layout/AppShell';
-import { Alert, Badge, Button, Card, CardContent, CardHeader, CardTitle, Input, Select, Switch } from '@/components/ui';
+import { Alert, Badge, Button, ButtonTabStrip, Card, CardContent, CardHeader, CardTitle, Input, Select, Switch } from '@/components/ui';
 import { EvidencePhoto } from '@/components/inspection/EvidencePhoto';
 import { useTheme } from '@/theme/ThemeProvider';
 import { useI18n } from '@/i18n/I18nProvider';
@@ -176,9 +176,11 @@ export default function ProductScreen() {
   </View>;
   const tabs = [{value:'maintenance',label:tr('Bảo trì','Maintenance')},{value:'analytics',label:tr('AI & QC','AI & QC')},{value:'timeline',label:tr('Lịch sử thiết bị','Asset timeline')},...(manager?[{value:'feedback',label:tr('Dữ liệu phản hồi','Feedback dataset')}]:[]),{value:'demo',label:'Demo Center'}];
 
-  return <AppShell title={tr('Kiểm định và bảo trì','Inspection & maintenance')} subtitle={tr('Quy trình chất lượng và tái kiểm định','Quality and reinspection workflow')} rightActions={<Button variant="outline" onPress={()=>router.push('/workspace')}>{tr('Nhiệm vụ','Workspace')}</Button>}>
+  const isWideForm = width >= 860;
+
+  return <AppShell title={tr('Kiểm định và bảo trì','Inspection & maintenance')} subtitle={tr('Quy trình chất lượng và tái kiểm định','Quality and reinspection workflow')} rightActions={<Button variant="outline" size="sm" onPress={()=>router.push('/workspace')}>{tr('Nhiệm vụ','Workspace')}</Button>}>
     <View style={styles.stack}>
-      <View style={styles.row}>{tabs.map(item=><Button key={item.value} size="sm" variant={tab===item.value?'default':'outline'} disabled={busy} onPress={()=>setTab(item.value)}>{item.label}</Button>)}</View>
+      <ButtonTabStrip items={tabs} value={tab} disabled={busy} onValueChange={setTab} />
       {Platform.OS !== 'web' && <Button size="sm" variant="outline" onPress={()=>execute(async()=>{
         const status = await enableNativeNotifications(base, user?.id);
         if (!status.permissionGranted) setNotice(tr('Chưa được cấp quyền thông báo.', 'Notification permission not granted.'));
@@ -188,23 +190,41 @@ export default function ProductScreen() {
       {error && <Alert variant="destructive" title={tr('Không thể hoàn thành','Request failed')} description={error}/>}
       {notice && <Alert variant="success" title={tr('Đã hoàn thành','Completed')} description={notice}/>}
       {tab==='maintenance' && <>
-        {manager && <Card><CardHeader><CardTitle>{tr('Giao việc sửa chữa','Assign repair')}</CardTitle></CardHeader><CardContent style={styles.stack}>
-          <Select testID="repair-source" label={tr('Hồ sơ FAIL đã phê duyệt','Approved failed inspection')} value={sourceId} options={inspections.filter(r=>r.approvalStatus==='approved'&&r.status==='fail'&&r.ncrStatus!=='verified'&&!orders.some(o=>o.inspectionId===r.id)).map(r=>({value:r.id,label:`${r.code} · ${r.assetName}`}))} onValueChange={setSourceId}/>
-          <Select testID="repair-assignee" label={tr('Người thực hiện','Assignee')} value={assignee} options={users.map(u=>({value:u.id,label:u.name}))} onValueChange={setAssignee}/>
-          <Input label={tr('Hạn xử lý (ngày)','Due in days')} keyboardType="number-pad" value={days} onChangeText={setDays}/>
-          <Input testID="repair-instructions" label={tr('Hướng dẫn sửa chữa','Repair instructions')} value={instructions} onChangeText={setInstructions} multiline/>
-          <Button testID="create-work-order" disabled={busy||!sourceId||!assignee||!instructions.trim()} onPress={createOrder}>{tr('Tạo lệnh sửa chữa','Create work order')}</Button>
+        {manager && <Card><CardHeader bordered><CardTitle>{tr('Giao việc sửa chữa','Assign repair')}</CardTitle></CardHeader><CardContent style={[styles.stack, { paddingTop: 14 }]}>
+          <View style={{ flexDirection: isWideForm ? 'row' : 'column', gap: 12, alignItems: isWideForm ? 'flex-start' : 'stretch' }}>
+            <View style={{ flex: isWideForm ? 1.6 : undefined }}>
+              <Select testID="repair-source" label={tr('Hồ sơ FAIL đã phê duyệt','Approved failed inspection')} value={sourceId} options={inspections.filter(r=>r.approvalStatus==='approved'&&r.status==='fail'&&r.ncrStatus!=='verified'&&!orders.some(o=>o.inspectionId===r.id)).map(r=>({value:r.id,label:`${r.code} · ${r.assetName}`}))} onValueChange={setSourceId}/>
+            </View>
+            <View style={{ flex: isWideForm ? 1.1 : undefined }}>
+              <Select testID="repair-assignee" label={tr('Người thực hiện','Assignee')} value={assignee} options={users.map(u=>({value:u.id,label:u.name}))} onValueChange={setAssignee}/>
+            </View>
+            <View style={{ width: isWideForm ? 160 : '100%' }}>
+              <Input label={tr('Hạn xử lý (ngày)','Due in days')} keyboardType="number-pad" value={days} onChangeText={setDays}/>
+            </View>
+          </View>
+          <Input testID="repair-instructions" label={tr('Hướng dẫn sửa chữa','Repair instructions')} placeholder={tr('Mô tả hạng mục cần khắc phục và tiêu chí nghiệm thu…', 'Describe required remediation steps and acceptance criteria…')} value={instructions} onChangeText={setInstructions} multiline/>
+          <View style={styles.row}>
+            <Button testID="create-work-order" disabled={busy||!sourceId||!assignee||!instructions.trim()} onPress={createOrder}>{tr('Tạo lệnh sửa chữa','Create work order')}</Button>
+          </View>
         </CardContent></Card>}
-        <Card><CardHeader><CardTitle>{tr('Lệnh sửa chữa','Work orders')} · {orders.length}</CardTitle></CardHeader><CardContent style={styles.stack}>
-          <Select label={tr('Trạng thái','Status')} value={filter} options={['all','assigned','in_progress','awaiting_reinspection','reinspection','closed'].map((value)=>({value,label:orderStatusLabel(value)}))} onValueChange={setFilter}/>
-          <Select label={tr('Nhà máy','Site')} value={orderSite} options={[{value:'all',label:tr('Tất cả','All')},...(snapshot?.sites??[]).map(site=>({value:site.id,label:site.name}))]} onValueChange={setOrderSite}/>
-          <View style={styles.row}><Switch label={tr('Quá hạn','Overdue')} checked={overdueOnly} onCheckedChange={setOverdueOnly}/><Switch label={tr('Khẩn cấp','Urgent')} checked={urgentOnly} onCheckedChange={setUrgentOnly}/></View>
-          <Button variant="outline" loading={busy} onPress={()=>execute(reloadOrders)}>{tr('Làm mới','Refresh')}</Button>
+        <Card><CardHeader bordered right={<Button variant="outline" size="sm" loading={busy} onPress={()=>execute(reloadOrders)}>{tr('Làm mới','Refresh')}</Button>}><CardTitle>{tr('Lệnh sửa chữa','Work orders')} · {orders.length}</CardTitle></CardHeader><CardContent style={[styles.stack, { paddingTop: 14 }]}>
+          <View style={{ flexDirection: isWideForm ? 'row' : 'column', gap: 12, alignItems: isWideForm ? 'flex-end' : 'stretch' }}>
+            <View style={{ flex: isWideForm ? 1 : undefined }}>
+              <Select label={tr('Trạng thái','Status')} value={filter} options={['all','assigned','in_progress','awaiting_reinspection','reinspection','closed'].map((value)=>({value,label:orderStatusLabel(value)}))} onValueChange={setFilter}/>
+            </View>
+            <View style={{ flex: isWideForm ? 1 : undefined }}>
+              <Select label={tr('Nhà máy','Site')} value={orderSite} options={[{value:'all',label:tr('Tất cả','All')},...(snapshot?.sites??[]).map(site=>({value:site.id,label:site.name}))]} onValueChange={setOrderSite}/>
+            </View>
+            <View style={[styles.row, { paddingBottom: isWideForm ? 6 : 0, gap: 14 }]}>
+              <Switch label={tr('Quá hạn','Overdue')} checked={overdueOnly} onCheckedChange={setOverdueOnly}/>
+              <Switch label={tr('Khẩn cấp','Urgent')} checked={urgentOnly} onCheckedChange={setUrgentOnly}/>
+            </View>
+          </View>
           {(() => {
             const filteredOrders = orders.filter(o=>(filter==='all'||o.status===filter)&&(orderSite==='all'||o.plantId===orderSite)&&(!overdueOnly||o.status!=='closed'&&new Date(o.dueAt)<new Date())&&(!urgentOnly||o.priority==='urgent'));
-            if (!orders.length) return <Text style={muted}>{tr('Chưa có lệnh sửa chữa','No work orders')}</Text>;
+            if (!orders.length) return <View style={{ paddingVertical: 14 }}><Text style={muted}>{tr('Chưa có lệnh sửa chữa','No work orders')}</Text></View>;
             if (!filteredOrders.length) return <View style={styles.row}><Text style={muted}>{tr('Không có lệnh sửa chữa khớp bộ lọc.','No work orders match the current filters.')}</Text><Button size="sm" variant="outline" onPress={()=>{setFilter('all');setOrderSite('all');setOverdueOnly(false);setUrgentOnly(false);}}>{tr('Xóa bộ lọc','Clear filters')}</Button></View>;
-            return filteredOrders.map(o=><View key={o.id} style={[styles.listRow,{borderColor:colors.border}]}><View style={{flex:1,minWidth:160,gap:5}}><Text style={foreground}>{o.assetName} · {o.inspectionCode}</Text><Text style={muted}>{o.assigneeName} · {new Date(o.dueAt).toLocaleDateString()} · {o.priority??'normal'}</Text></View><Badge variant={o.status==='closed'?'success':'warning'}>{orderStatusLabel(o.status)}</Badge><Button size="sm" variant="outline" disabled={busy} onPress={()=>execute(()=>openOrder(o.id))}>{tr('Chi tiết','Details')}</Button></View>);
+            return filteredOrders.map(o=><View key={o.id} style={[styles.listRow,{borderColor:colors.border}]}><View style={{flex:1,minWidth:160,gap:5}}><Text style={[foreground, { fontWeight: '600' }]}>{o.assetName} · {o.inspectionCode}</Text><Text style={muted}>{o.assigneeName} · {new Date(o.dueAt).toLocaleDateString()} · {o.priority??'normal'}</Text></View><Badge variant={o.status==='closed'?'success':'warning'}>{orderStatusLabel(o.status)}</Badge><Button size="sm" variant="outline" disabled={busy} onPress={()=>execute(()=>openOrder(o.id))}>{tr('Chi tiết','Details')}</Button></View>);
           })()}
         </CardContent></Card>
         {selected && <Card><CardHeader><CardTitle>{selected.assetName} · {orderStatusLabel(selected.status)}</CardTitle></CardHeader><CardContent style={styles.stack}>
@@ -222,11 +242,17 @@ export default function ProductScreen() {
           {selected.events.slice().reverse().map(event=><Text key={event.id} style={muted}>{new Date(event.time).toLocaleString()} · {event.actor} · {event.action} · {event.note}</Text>)}
         </CardContent></Card>}
       </>}
-      {tab==='analytics' && <Card><CardHeader><CardTitle>{tr('Hiệu quả kiểm định AI/QC','AI/QC review metrics')}</CardTitle></CardHeader><CardContent style={styles.stack}>
-        <View style={styles.row}><View style={styles.panel}><Select label={tr('Nhà máy','Site')} value={plant} onValueChange={setPlant} options={[{value:'all',label:tr('Tất cả','All')},...(snapshot?.sites??[]).map(site=>({value:site.id,label:site.name}))]}/></View><View style={styles.panel}><Select label={tr('Chế độ','Mode')} value={mode} options={options(['all',...modes])} onValueChange={setMode}/></View></View>
-        <Input label={tr('Từ ngày (YYYY-MM-DD)','From date (YYYY-MM-DD)')} value={since} onChangeText={setSince}/><Input label={tr('Phiên bản model (chính xác)','Model version (exact)')} value={modelFilter} onChangeText={setModelFilter}/>
-        <Switch label={tr('Bao gồm dữ liệu demo & ảnh mẫu held-out','Include demo & held-out sample records')} checked={includeDemo} onCheckedChange={setIncludeDemo}/>
-        <Button loading={busy} onPress={()=>execute(reloadAnalytics)}>{tr('Áp dụng bộ lọc','Apply filters')}</Button>
+      {tab==='analytics' && <Card><CardHeader bordered><CardTitle>{tr('Hiệu quả kiểm định AI/QC','AI/QC review metrics')}</CardTitle></CardHeader><CardContent style={[styles.stack, { paddingTop: 14 }]}>
+        <View style={{ flexDirection: isWideForm ? 'row' : 'column', gap: 12 }}>
+          <View style={styles.panel}><Select label={tr('Nhà máy','Site')} value={plant} onValueChange={setPlant} options={[{value:'all',label:tr('Tất cả','All')},...(snapshot?.sites??[]).map(site=>({value:site.id,label:site.name}))]}/></View>
+          <View style={styles.panel}><Select label={tr('Chế độ','Mode')} value={mode} options={options(['all',...modes])} onValueChange={setMode}/></View>
+          <View style={styles.panel}><Input label={tr('Từ ngày (YYYY-MM-DD)','From date (YYYY-MM-DD)')} placeholder="2026-12-01" value={since} onChangeText={setSince}/></View>
+          <View style={styles.panel}><Input label={tr('Phiên bản model','Model version (exact)')} placeholder="InspectAI-YOLO11/..." value={modelFilter} onChangeText={setModelFilter}/></View>
+        </View>
+        <View style={[styles.row, { justifyContent: 'space-between' }]}>
+          <Switch label={tr('Bao gồm dữ liệu demo & ảnh mẫu held-out','Include demo & held-out sample records')} checked={includeDemo} onCheckedChange={setIncludeDemo}/>
+          <Button size="sm" loading={busy} onPress={()=>execute(reloadAnalytics)}>{tr('Áp dụng bộ lọc','Apply filters')}</Button>
+        </View>
         {analytics && <><View style={styles.row}>{Object.entries(analytics.totals).map(([key,value])=><View key={key} testID={`ai-count-${key}`} style={[styles.kpi,{borderColor:colors.border}]}><Text style={muted}>{kpiLabel(key)}</Text><Text style={[foreground,{fontSize:26,fontWeight:'700'}]}>{value}</Text></View>)}</View>
           <Text style={foreground}>{tr('AI khớp QC','AI/QC agreement')}: {analytics.totals.predictions?((analytics.totals.confirmed/analytics.totals.predictions)*100).toFixed(1)+'%':'N/A'}</Text><Text style={muted}>{tr('Thống kê hồ sơ đã QA duyệt; không phải mAP của tập test.','QA-approved operational reviews; separate from held-out test mAP.')}</Text>
           <Text style={[foreground,{fontWeight:'600'}]}>{tr('Diễn biến theo ngày','Daily review trend')}</Text>

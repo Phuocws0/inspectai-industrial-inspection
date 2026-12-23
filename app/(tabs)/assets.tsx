@@ -319,7 +319,7 @@ export default function AssetsAndAnalyticsScreen(): React.JSX.Element {
   const handleOpenQrInspect = (asset: IndustrialAsset) => {
     setQrDialogOpen(false);
     setQrInput('');
-    router.push({ pathname: '/inspect', params: { assetId: asset.id } });
+    router.push({ pathname: '/trained-inspection', params: { assetId: asset.id } });
   };
 
   const renderAssetCard = (asset: IndustrialAsset) => {
@@ -477,7 +477,7 @@ export default function AssetsAndAnalyticsScreen(): React.JSX.Element {
             leftIcon={<ScanSearch size={13} color={colors.primaryForeground} />}
             onPress={() =>
               router.push({
-                pathname: '/inspect',
+                pathname: '/trained-inspection',
                 params: { assetId: asset.id },
               })
             }
@@ -648,23 +648,42 @@ export default function AssetsAndAnalyticsScreen(): React.JSX.Element {
 
           {/* Asset Cards Grid */}
           {filteredAssets.length === 0 ? (
-            <EmptyState
-              title={
-                lang === 'vi'
-                  ? 'Không tìm thấy thiết bị phù hợp'
-                  : 'No assets match your filter'
-              }
-              description={
-                lang === 'vi'
-                  ? 'Thử thay đổi từ khóa tìm kiếm hoặc đặt lại bộ lọc trạng thái sức khỏe.'
-                  : 'Adjust your search query or reset the health status filter to inspect all plant equipment.'
-              }
-              actionLabel={lang === 'vi' ? 'Đặt lại bộ lọc' : 'Reset Filters'}
-              onAction={() => {
-                setSearchQuery('');
-                setStatusFilter('all');
-              }}
-            />
+            plantAssets.length === 0 && !searchQuery.trim() && statusFilter === 'all' ? (
+              <EmptyState
+                title={
+                  lang === 'vi'
+                    ? 'Chưa đăng ký thiết bị nào'
+                    : 'No equipment registered yet'
+                }
+                description={
+                  lang === 'vi'
+                    ? 'Đăng ký thiết bị dây chuyền và tạo tem QR định danh trong mục Nhiệm vụ & quản lý để bắt đầu giao kiểm định.'
+                    : 'Register plant equipment and generate QR identification tags in Tasks & management to start assigning inspections.'
+                }
+                actionLabel={
+                  lang === 'vi' ? 'Đăng ký thiết bị' : 'Register Equipment'
+                }
+                onAction={() => router.push('/workspace')}
+              />
+            ) : (
+              <EmptyState
+                title={
+                  lang === 'vi'
+                    ? 'Không tìm thấy thiết bị phù hợp'
+                    : 'No assets match your filter'
+                }
+                description={
+                  lang === 'vi'
+                    ? 'Thử thay đổi từ khóa tìm kiếm hoặc đặt lại bộ lọc trạng thái sức khỏe.'
+                    : 'Adjust your search query or reset the health status filter to inspect all plant equipment.'
+                }
+                actionLabel={lang === 'vi' ? 'Đặt lại bộ lọc' : 'Reset Filters'}
+                onAction={() => {
+                  setSearchQuery('');
+                  setStatusFilter('all');
+                }}
+              />
+            )
           ) : (
             <View style={styles.assetGrid}>
               {assetRows.map((row, rowIdx) => (

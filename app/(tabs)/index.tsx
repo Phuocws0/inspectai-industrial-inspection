@@ -24,7 +24,6 @@ import {
   ScanSearch,
   Search,
   Server,
-  Sparkles,
   Sun,
   Wifi,
   WifiOff,
@@ -727,10 +726,16 @@ export default function DashboardScreen(): React.JSX.Element {
     <StatCard
       key="confidence"
       title={lang === 'vi' ? 'Độ tin cậy AI' : 'AI Confidence'}
-      value={`${analytics.avgConfidencePercent}%`}
+      value={analytics.totalInspections > 0 ? `${analytics.avgConfidencePercent}%` : '—'}
       tone="default"
-      icon={<Sparkles size={16} color={colors.foreground} />}
-      subtitle={`${t('dashboard.kpi.avgLatency')}: ${analytics.avgInferenceMs}ms`}
+      icon={<Cpu size={16} color={colors.mutedForeground} />}
+      subtitle={
+        analytics.totalInspections === 0
+          ? lang === 'vi'
+            ? 'Chưa có lượt chạy'
+            : 'No runs yet'
+          : `${t('dashboard.kpi.avgLatency')}: ${analytics.avgInferenceMs}ms`
+      }
       onPress={() => router.push('/settings')}
       style={styles.kpiFlex}
     />,
@@ -738,7 +743,7 @@ export default function DashboardScreen(): React.JSX.Element {
 
   const aiEngineLabel =
     backendConnected
-      ? 'Trained YOLO11'
+      ? 'YOLO11 WBF3 · PatchCore'
       : formatAiEngineLabel(aiConfig.provider, aiConfig.modelName);
 
   return (
@@ -1011,7 +1016,7 @@ export default function DashboardScreen(): React.JSX.Element {
                   <Text style={[TYPOGRAPHY.h4, { color: colors.foreground }]}>
                     {lang === 'vi' ? 'Đồng thuận AI – Kỹ sư' : 'AI–Human Agreement'}
                   </Text>
-                  <Badge variant="success" size="sm" label="HITL" />
+                  <Badge variant="success" size="sm" label={lang === 'vi' ? 'QC xác minh' : 'QC Verified'} />
                 </View>
                 <Text
                   style={[

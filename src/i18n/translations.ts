@@ -45,8 +45,8 @@ export const EN_TRANSLATIONS = {
   'common.fail': 'Fail',
   'common.review': 'Review',
   'common.language': 'Language',
-  'common.themeLight': 'Light Zinc',
-  'common.themeDark': 'Dark Zinc',
+  'common.themeLight': 'Light Mode',
+  'common.themeDark': 'Dark Mode',
   'common.switchLang': 'Switch Language',
 
   // RBAC Roles
@@ -57,7 +57,7 @@ export const EN_TRANSLATIONS = {
   'roles.qa_lead.desc': 'Full QA sign-off, CAPA generation, NCR closure & AI dataset export.',
   'roles.plant_manager.desc': 'Executive plant visibility, audit trails, read-only NCR oversight.',
   'roles.permissionDenied': 'Restricted for {role}. Switch to QA Lead to execute this action.',
-  'roles.activeRole': 'Active RBAC Role',
+  'roles.activeRole': 'Assigned Role',
 
   // Dashboard
   'dashboard.title': 'Operations Quality Overview',
@@ -96,7 +96,7 @@ export const EN_TRANSLATIONS = {
   'inspect.heatmapToggle': 'Confidence Heatmap',
   'inspect.calibrationMm': 'Frame Width (mm)',
   'inspect.dimensionsMm': '{w} × {h} mm',
-  'inspect.defectReview': 'HITL Defect Verification',
+  'inspect.defectReview': 'QC Finding Verification',
   'inspect.confirmDefect': 'Confirm Defect',
   'inspect.rejectDefect': 'Reject False Positive',
   'inspect.addManualDefect': 'Add Manual Defect',
@@ -186,7 +186,7 @@ export const EN_TRANSLATIONS = {
   'command.group.actions': 'Quick Actions',
   'command.group.assets': 'Industrial Assets',
   'command.group.inspections': 'Recent Inspections',
-  'command.action.toggleTheme': 'Toggle Light / Dark Zinc Theme',
+  'command.action.toggleTheme': 'Toggle Light / Dark Theme',
   'command.action.toggleLanguage': 'Switch Language (EN / VI)',
   'command.action.runSync': 'Sync Offline Queue Now',
   'command.action.exportYolo': 'Export Confirmed Defects (YOLOv8/v11)',
@@ -287,7 +287,7 @@ export const VI_TRANSLATIONS: Record<TranslationKey, string> = {
   'roles.qa_lead.desc': 'Toàn quyền phê duyệt QA, tạo CAPA, đóng NCR và xuất tập huấn luyện AI.',
   'roles.plant_manager.desc': 'Giám sát chất lượng toàn nhà máy, nhật ký kiểm toán và theo dõi NCR.',
   'roles.permissionDenied': 'Bị giới hạn với vai trò {role}. Chuyển sang Trưởng nhóm QA để thao tác.',
-  'roles.activeRole': 'Vai trò phân quyền (RBAC)',
+  'roles.activeRole': 'Vai trò hiện tại',
 
   // Dashboard
   'dashboard.title': 'Trung tâm Giám sát Chất lượng',
@@ -326,7 +326,7 @@ export const VI_TRANSLATIONS: Record<TranslationKey, string> = {
   'inspect.heatmapToggle': 'Bản đồ nhiệt độ tin cậy',
   'inspect.calibrationMm': 'Bề rộng khung hình (mm)',
   'inspect.dimensionsMm': '{w} × {h} mm',
-  'inspect.defectReview': 'Thẩm định lỗi (HITL)',
+  'inspect.defectReview': 'Thẩm định phát hiện QC',
   'inspect.confirmDefect': 'Xác nhận lỗi thật',
   'inspect.rejectDefect': 'Loại báo giả',
   'inspect.addManualDefect': 'Thêm lỗi thủ công',

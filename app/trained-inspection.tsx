@@ -8,7 +8,7 @@ import { ArrowLeft, Camera, CheckCircle, Cpu, ImagePlus, RefreshCw } from 'lucid
 import { AppShell } from '@/components/layout/AppShell';
 import { AnnotationDrawLayer } from '@/components/inspection/AnnotationDrawLayer';
 import { LiveCameraModal } from '@/components/inspection/LiveCameraModal';
-import { Alert, Badge, Button, Card, CardContent, CardHeader, CardTitle, Dialog, Input, Select, SignaturePad, Switch } from '@/components/ui';
+import { Alert, Badge, Button, ButtonTabStrip, Card, CardContent, CardHeader, CardTitle, Dialog, Input, Select, SignaturePad, Switch } from '@/components/ui';
 import { VISUAL_CAUSE_UNVERIFIED, VISUAL_REVIEW_ACTION } from '@/data/trainedDefectProfiles';
 import { useI18n } from '@/i18n/I18nProvider';
 import { ComponentClasses, TemplateSchema, findingBoundingBox, inspectPhotoQuality, loadPatchCoreCategories, loadPatchCoreSamples, loadTrainedModels, loadTrainedSamples, prepareInspectionImage, runPatchCoreInspection, runTrainedInspection, sampleDataUri, type AssemblyTemplate, type ComponentRule, type PatchCoreCategory, type PatchCoreSample, type SurfaceProfile, type TrainedModel, type TrainedResult, type TrainedSample } from '@/services/trainedInspection';
@@ -456,46 +456,133 @@ export default function TrainedInspectionScreen() {
       </CardContent></Card>}
       {(() => {
         const configCollapsed = Boolean(task && width < 1000 && !configExpanded);
+        const isWideConfig = width >= 860;
         return (
-          <Card><CardHeader right={task && width < 1000 ? <Button size="sm" variant="outline" onPress={() => setConfigExpanded((prev) => !prev)}>{configCollapsed ? (vi ? 'Chi tiết' : 'Details') : (vi ? 'Thu gọn' : 'Collapse')}</Button> : undefined}><CardTitle>{vi ? 'Chế độ kiểm định' : 'Inspection mode'}</CardTitle></CardHeader><CardContent style={styles.stack}>
-            <View style={styles.row}><Badge variant={(isPatchCore ? selectedPatchCore?.ready : selectedModel?.ready) ? 'success' : 'warning'}>{(isPatchCore ? selectedPatchCore?.ready : selectedModel?.ready) ? (vi ? 'Model sẵn sàng' : 'Model ready') : (vi ? 'Chưa có model' : 'Model unavailable')}</Badge><Badge variant="secondary">{vi ? (MODES.find((item) => item.value === mode)?.vi ?? mode) : (MODES.find((item) => item.value === mode)?.en ?? mode)}</Badge>{isPatchCore && <Badge variant="success">PatchCore</Badge>}{configCollapsed && <Text style={{ color: colors.mutedForeground }}>{isPatchCore ? selectedPatchCore?.label : `${confidenceText}%`}</Text>}</View>
-            {mode === 'surface' && <Select label={vi ? 'Loại bề mặt' : 'Surface type'} testID="trained-surface-profile" value={surfaceProfile} options={[
-              { value: 'steel', label: vi ? 'Thép cán (NEU-DET · WBF3)' : 'Rolled steel (NEU-DET · WBF3)' },
-              { value: 'expanded', label: vi ? 'Nhôm / kim loại mở rộng (thử nghiệm)' : 'Aluminum / expanded metals (experimental)' },
-            ]} disabled={busy} onValueChange={changeProfile} />}
-            {supportsPatchCore && patchCoreCategories.length > 0 && (
-              <View style={styles.row}>
-                <Button testID="engine-yolo" size="sm" variant={engine === 'yolo' ? 'default' : 'outline'} disabled={busy} onPress={() => changeEngine('yolo')}>{vi ? 'YOLO11 (tổng quát)' : 'YOLO11 (general)'}</Button>
-                <Button testID="engine-patchcore" size="sm" variant={engine === 'patchcore' ? 'default' : 'outline'} disabled={busy} onPress={() => changeEngine('patchcore')}>{vi ? 'PatchCore (dây chuyền cố định)' : 'PatchCore (fixed product line)'}</Button>
-              </View>
-            )}
-            {isPatchCore && selectedPatchCore && (
-              <View style={styles.stack}>
-                <Select testID="patchcore-category" label={vi ? 'Loại sản phẩm chuẩn' : 'Reference product line'} value={patchCoreCategory} options={patchCoreCategories.map((item) => ({
-                  value: item.category,
-                  label: `${item.label}${item.imageAuroc !== null ? ` · AUROC ${(item.imageAuroc * 100).toFixed(1)}%` : ''}`,
-                }))} disabled={busy} onValueChange={changePatchCoreCategory} />
-                <Select testID="patchcore-sensitivity" label={vi ? 'Độ nhạy phát hiện' : 'Anomaly sensitivity'} value={sensitivity} options={[
-                  { value: 'sensitive', label: vi ? `Nhạy cao (0.85× ngưỡng = ${(selectedPatchCore.thresholdCalibrated * 0.85).toFixed(2)})` : `Sensitive (0.85× threshold = ${(selectedPatchCore.thresholdCalibrated * 0.85).toFixed(2)})` },
-                  { value: 'balanced', label: vi ? `Chuẩn hiệu chỉnh (1.00× ngưỡng = ${selectedPatchCore.thresholdCalibrated.toFixed(2)})` : `Calibrated (1.00× threshold = ${selectedPatchCore.thresholdCalibrated.toFixed(2)})` },
-                  { value: 'strict', label: vi ? `Chặt / ít báo giả (1.15× ngưỡng = ${(selectedPatchCore.thresholdCalibrated * 1.15).toFixed(2)})` : `Strict / low FP (1.15× threshold = ${(selectedPatchCore.thresholdCalibrated * 1.15).toFixed(2)})` },
-                ]} disabled={busy} onValueChange={(next) => { clearResult(false); setSensitivity(next); }} />
-                <Text style={{ color: colors.mutedForeground }}>
-                  {`Image AUROC ${selectedPatchCore.imageAuroc !== null ? (selectedPatchCore.imageAuroc * 100).toFixed(1) : '—'}% · Pixel AUROC ${selectedPatchCore.pixelAuroc !== null ? (selectedPatchCore.pixelAuroc * 100).toFixed(1) : '—'}% · Calibrated TPR ${selectedPatchCore.calibratedTpr !== null ? (selectedPatchCore.calibratedTpr * 100).toFixed(1) : '—'}% / FPR ${selectedPatchCore.calibratedFpr !== null ? (selectedPatchCore.calibratedFpr * 100).toFixed(1) : '—'}%`}
-                </Text>
-                <Alert variant="info" title={vi ? 'So sánh theo hàng chuẩn cố định' : 'Fixed product-line comparison'} description={vi ? 'Chỉ đưa ảnh cùng loại sản phẩm đã chọn. Vùng tô đỏ là khu vực khác với tập ảnh hàng chuẩn không lỗi.' : 'Use photos matching the selected product line. Highlighted heatmap regions differ from the normal reference set.'} />
-              </View>
-            )}
-            {!configCollapsed && <>
-              <View style={styles.row}>{MODES.map((item) => <Button key={item.value} variant={item.value === mode ? 'default' : 'outline'} disabled={busy || Boolean(task)} onPress={() => changeMode(item.value)}>{vi ? item.vi : item.en}</Button>)}</View>
-              <View style={styles.row}><Text style={{ ...TYPOGRAPHY.bodySm, color: colors.mutedForeground }}>{isPatchCore ? `PatchCore WideResNet50-2 · ${selectedPatchCore?.label ?? ''}` : (selectedModel?.domain ?? backend)}</Text><Button variant="outline" size="sm" onPress={refreshModels} leftIcon={<RefreshCw size={14} color={colors.foreground} />}>{vi ? 'Kiểm tra kết nối' : 'Refresh models'}</Button><Button variant="outline" size="sm" loading={isSyncing} onPress={synchronize}>{vi ? 'Đồng bộ lịch sử' : 'Sync inspection history'}</Button></View>
-              {!isPatchCore && selectedModel?.metrics?.evaluation_scope && <Text style={{ color: colors.mutedForeground }}>{selectedModel.metrics.evaluation_scope}</Text>}
-              {!isPatchCore && selectedModel?.metrics && <Text style={{ color: colors.mutedForeground }}>Held-out test: mAP50 {(selectedModel.metrics.map50 * 100).toFixed(1)}% · Precision {(selectedModel.metrics.precision * 100).toFixed(1)}% · Recall {(selectedModel.metrics.recall * 100).toFixed(1)}%</Text>}
-              {!isPatchCore && <Input label={vi ? 'Ngưỡng confidence (%)' : 'Confidence threshold (%)'} keyboardType="number-pad" value={confidenceText} onChangeText={(text) => { clearResult(); setConfidenceText(text); }} disabled={busy || Boolean(task)} />}
-              <Select label={vi ? 'Thiết bị' : 'Asset'} options={assets.map((asset) => ({ value: asset.id, label: `${asset.code} · ${asset.name}` }))} value={assetId} onValueChange={(next) => { clearResult(); setAssetId(next); }} disabled={busy || Boolean(task)} />
-            </>}
-            {!isPatchCore && selectedModel?.metrics && (selectedModel.metrics.experimental || selectedModel.metrics.map50 < 0.5) && <Alert variant="warning" title={vi ? 'Model thử nghiệm · cần QC xác nhận' : 'Experimental model · QC review required'} description={vi ? 'Kết quả là gợi ý nghiên cứu. Hiệu năng thay đổi theo vật liệu và loại chi tiết. Cần kiểm tra thủ công từng ảnh.' : 'Treat findings as research cues. Performance varies by material and part type. Inspect each image manually.'} />}
-          </CardContent></Card>
+          <Card>
+            <CardHeader
+              bordered={!configCollapsed}
+              right={
+                <View style={styles.row}>
+                  <Badge variant={(isPatchCore ? selectedPatchCore?.ready : selectedModel?.ready) ? 'success' : 'warning'} dot>
+                    {(isPatchCore ? selectedPatchCore?.ready : selectedModel?.ready) ? (vi ? 'Model sẵn sàng' : 'Model ready') : (vi ? 'Chưa có model' : 'Model unavailable')}
+                  </Badge>
+                  {isPatchCore ? <Badge variant="info">PatchCore</Badge> : null}
+                  {!configCollapsed ? (
+                    <>
+                      <Button variant="outline" size="sm" onPress={refreshModels} leftIcon={<RefreshCw size={13} color={colors.foreground} />}>{vi ? 'Kiểm tra kết nối' : 'Refresh models'}</Button>
+                      <Button variant="outline" size="sm" loading={isSyncing} onPress={synchronize}>{vi ? 'Đồng bộ lịch sử' : 'Sync inspection history'}</Button>
+                    </>
+                  ) : (
+                    <Text style={{ color: colors.mutedForeground }}>{isPatchCore ? selectedPatchCore?.label : `${confidenceText}%`}</Text>
+                  )}
+                  {task && width < 1000 ? (
+                    <Button size="sm" variant="outline" onPress={() => setConfigExpanded((prev) => !prev)}>
+                      {configCollapsed ? (vi ? 'Chi tiết' : 'Details') : (vi ? 'Thu gọn' : 'Collapse')}
+                    </Button>
+                  ) : null}
+                </View>
+              }
+            >
+              <CardTitle>{vi ? 'Cấu hình bàn kiểm định AI' : 'Inspection workbench'}</CardTitle>
+              <Text style={{ ...TYPOGRAPHY.caption, color: colors.mutedForeground, marginTop: 2 }}>
+                {isPatchCore ? `PatchCore WideResNet50-2 · ${selectedPatchCore?.label ?? ''}` : (selectedModel?.domain ?? backend)}
+              </Text>
+            </CardHeader>
+            <CardContent style={[styles.stack, { paddingTop: configCollapsed ? 0 : 14 }]}>
+              {configCollapsed ? (
+                <View style={styles.row}>
+                  <Badge variant="secondary">{vi ? (MODES.find((item) => item.value === mode)?.vi ?? mode) : (MODES.find((item) => item.value === mode)?.en ?? mode)}</Badge>
+                </View>
+              ) : null}
+
+              {!configCollapsed && (
+                <View style={[styles.row, { justifyContent: 'space-between' }]}>
+                  <ButtonTabStrip
+                    value={mode}
+                    disabled={busy || Boolean(task)}
+                    onValueChange={changeMode}
+                    items={MODES.map((item) => ({ value: item.value, label: vi ? item.vi : item.en }))}
+                  />
+                  {supportsPatchCore && patchCoreCategories.length > 0 && (
+                    <ButtonTabStrip
+                      value={engine}
+                      disabled={busy}
+                      onValueChange={changeEngine}
+                      items={[
+                        { value: 'yolo', label: vi ? 'YOLO11 (tổng quát)' : 'YOLO11 (general)', testID: 'engine-yolo' },
+                        { value: 'patchcore', label: vi ? 'PatchCore (dây chuyền cố định)' : 'PatchCore (fixed product line)', testID: 'engine-patchcore' },
+                      ]}
+                    />
+                  )}
+                </View>
+              )}
+
+              {mode === 'surface' && configCollapsed && (
+                <Select label={vi ? 'Loại bề mặt' : 'Surface type'} testID="trained-surface-profile" value={surfaceProfile} options={[
+                  { value: 'steel', label: vi ? 'Thép cán (NEU-DET · WBF3)' : 'Rolled steel (NEU-DET · WBF3)' },
+                  { value: 'expanded', label: vi ? 'Nhôm / kim loại mở rộng (thử nghiệm)' : 'Aluminum / expanded metals (experimental)' },
+                ]} disabled={busy} onValueChange={changeProfile} />
+              )}
+
+              {!configCollapsed && isPatchCore && selectedPatchCore && (
+                <View style={styles.stack}>
+                  <View style={{ flexDirection: isWideConfig ? 'row' : 'column', gap: 12, alignItems: isWideConfig ? 'flex-start' : 'stretch' }}>
+                    <View style={{ flex: isWideConfig ? 1.4 : undefined }}>
+                      <Select testID="patchcore-category" label={vi ? 'Loại sản phẩm chuẩn' : 'Reference product line'} value={patchCoreCategory} options={patchCoreCategories.map((item) => ({
+                        value: item.category,
+                        label: `${item.label}${item.imageAuroc !== null ? ` · AUROC ${(item.imageAuroc * 100).toFixed(1)}%` : ''}`,
+                      }))} disabled={busy} onValueChange={changePatchCoreCategory} />
+                    </View>
+                    <View style={{ flex: isWideConfig ? 1.2 : undefined }}>
+                      <Select testID="patchcore-sensitivity" label={vi ? 'Độ nhạy phát hiện' : 'Anomaly sensitivity'} value={sensitivity} options={[
+                        { value: 'sensitive', label: vi ? `Nhạy cao (0.85× ngưỡng = ${(selectedPatchCore.thresholdCalibrated * 0.85).toFixed(2)})` : `Sensitive (0.85× threshold = ${(selectedPatchCore.thresholdCalibrated * 0.85).toFixed(2)})` },
+                        { value: 'balanced', label: vi ? `Chuẩn hiệu chỉnh (1.00× ngưỡng = ${selectedPatchCore.thresholdCalibrated.toFixed(2)})` : `Calibrated (1.00× threshold = ${selectedPatchCore.thresholdCalibrated.toFixed(2)})` },
+                        { value: 'strict', label: vi ? `Chặt / ít báo giả (1.15× ngưỡng = ${(selectedPatchCore.thresholdCalibrated * 1.15).toFixed(2)})` : `Strict / low FP (1.15× threshold = ${(selectedPatchCore.thresholdCalibrated * 1.15).toFixed(2)})` },
+                      ]} disabled={busy} onValueChange={(next) => { clearResult(false); setSensitivity(next); }} />
+                    </View>
+                    <View style={{ flex: isWideConfig ? 1.2 : undefined }}>
+                      <Select label={vi ? 'Thiết bị' : 'Asset'} options={assets.map((asset) => ({ value: asset.id, label: `${asset.code} · ${asset.name}` }))} value={assetId} onValueChange={(next) => { clearResult(); setAssetId(next); }} disabled={busy || Boolean(task)} />
+                    </View>
+                  </View>
+                  <View style={[styles.telemetryBar, { backgroundColor: colors.canvasSubtle, borderColor: colors.border }]}>
+                    <Text style={{ ...TYPOGRAPHY.caption, color: colors.mutedForeground }}>
+                      {`Image AUROC ${selectedPatchCore.imageAuroc !== null ? (selectedPatchCore.imageAuroc * 100).toFixed(1) : '—'}% · Pixel AUROC ${selectedPatchCore.pixelAuroc !== null ? (selectedPatchCore.pixelAuroc * 100).toFixed(1) : '—'}% · Calibrated TPR ${selectedPatchCore.calibratedTpr !== null ? (selectedPatchCore.calibratedTpr * 100).toFixed(1) : '—'}% / FPR ${selectedPatchCore.calibratedFpr !== null ? (selectedPatchCore.calibratedFpr * 100).toFixed(1) : '—'}%`}
+                    </Text>
+                  </View>
+                  <Alert variant="info" title={vi ? 'So sánh theo hàng chuẩn cố định' : 'Fixed product-line comparison'} description={vi ? 'Chỉ đưa ảnh cùng loại sản phẩm đã chọn. Vùng tô đỏ là khu vực khác với tập ảnh hàng chuẩn không lỗi.' : 'Use photos matching the selected product line. Highlighted heatmap regions differ from the normal reference set.'} />
+                </View>
+              )}
+
+              {!configCollapsed && !isPatchCore && (
+                <View style={styles.stack}>
+                  <View style={{ flexDirection: isWideConfig ? 'row' : 'column', gap: 12, alignItems: isWideConfig ? 'flex-start' : 'stretch' }}>
+                    {mode === 'surface' && (
+                      <View style={{ flex: isWideConfig ? 1.3 : undefined }}>
+                        <Select label={vi ? 'Loại bề mặt' : 'Surface type'} testID="trained-surface-profile" value={surfaceProfile} options={[
+                          { value: 'steel', label: vi ? 'Thép cán (NEU-DET · WBF3)' : 'Rolled steel (NEU-DET · WBF3)' },
+                          { value: 'expanded', label: vi ? 'Nhôm / kim loại mở rộng (thử nghiệm)' : 'Aluminum / expanded metals (experimental)' },
+                        ]} disabled={busy} onValueChange={changeProfile} />
+                      </View>
+                    )}
+                    <View style={{ width: isWideConfig ? 210 : '100%' }}>
+                      <Input label={vi ? 'Ngưỡng confidence (%)' : 'Confidence threshold (%)'} keyboardType="number-pad" value={confidenceText} onChangeText={(text) => { clearResult(); setConfidenceText(text); }} disabled={busy || Boolean(task)} />
+                    </View>
+                    <View style={{ flex: isWideConfig ? 1.4 : undefined }}>
+                      <Select label={vi ? 'Thiết bị' : 'Asset'} options={assets.map((asset) => ({ value: asset.id, label: `${asset.code} · ${asset.name}` }))} value={assetId} onValueChange={(next) => { clearResult(); setAssetId(next); }} disabled={busy || Boolean(task)} />
+                    </View>
+                  </View>
+                  {selectedModel?.metrics && (
+                    <View style={[styles.telemetryBar, { backgroundColor: colors.canvasSubtle, borderColor: colors.border }]}>
+                      {selectedModel.metrics.evaluation_scope ? <Text style={{ ...TYPOGRAPHY.caption, color: colors.foreground, fontWeight: '500' }}>{selectedModel.metrics.evaluation_scope}</Text> : null}
+                      <Text style={{ ...TYPOGRAPHY.caption, color: colors.mutedForeground }}>Held-out test: mAP50 {(selectedModel.metrics.map50 * 100).toFixed(1)}% · Precision {(selectedModel.metrics.precision * 100).toFixed(1)}% · Recall {(selectedModel.metrics.recall * 100).toFixed(1)}%</Text>
+                    </View>
+                  )}
+                </View>
+              )}
+
+              {!isPatchCore && selectedModel?.metrics && (selectedModel.metrics.experimental || selectedModel.metrics.map50 < 0.5) && <Alert variant="warning" title={vi ? 'Model thử nghiệm · cần QC xác nhận' : 'Experimental model · QC review required'} description={vi ? 'Kết quả là gợi ý nghiên cứu. Hiệu năng thay đổi theo vật liệu và loại chi tiết. Cần kiểm tra thủ công từng ảnh.' : 'Treat findings as research cues. Performance varies by material and part type. Inspect each image manually.'} />}
+            </CardContent>
+          </Card>
         );
       })()}
       {mode === 'assembly' && <Card><CardHeader><CardTitle>{vi ? 'Mẫu kiểm định lắp ráp' : 'Assembly inspection template'}</CardTitle></CardHeader><CardContent style={styles.stack}>
@@ -622,8 +709,9 @@ export default function TrainedInspectionScreen() {
 }
 
 const styles = StyleSheet.create({
-  stack: { gap: 12 }, row: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 },
+  stack: { gap: 12 }, row: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8, maxWidth: '100%', flexShrink: 1 },
   columns: { gap: 16, alignItems: 'stretch' }, rule: { borderWidth: 1, padding: 12, borderRadius: 8, gap: 8 },
   resultRow: { borderBottomWidth: StyleSheet.hairlineWidth, paddingVertical: 8, flexDirection: 'row', alignItems: 'center', gap: 8 },
   emptyPhoto: { minHeight: 220, alignItems: 'center', justifyContent: 'center', borderRadius: 8, gap: 10 },
+  telemetryBar: { borderWidth: 1, borderRadius: 6, paddingHorizontal: 12, paddingVertical: 8, gap: 3 },
 });

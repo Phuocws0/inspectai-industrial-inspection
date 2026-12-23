@@ -121,8 +121,8 @@ export function Button({
             ? colors.primaryPressed
             : hovered
               ? isDark
-                ? '#E4E4E7'
-                : '#27272A'
+                ? '#3B82F6'
+                : '#1D4ED8'
               : colors.primary,
           borderColor: 'transparent',
           borderWidth: 0,

@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { AppShell } from '@/components/layout/AppShell';
-import { Alert, Badge, Button, Card, CardContent, CardHeader, CardTitle, Dialog, Input, Select, Switch } from '@/components/ui';
+import { Alert, Badge, Button, ButtonTabStrip, Card, CardContent, CardHeader, CardTitle, Dialog, Input, Select, StatCard, Switch } from '@/components/ui';
 import { AssemblyTemplateEditor } from '@/components/inspection/AssemblyTemplateEditor';
 import { useSession } from '@/store/SessionContext';
 import { useWorkspace } from '@/store/WorkspaceContext';
@@ -87,16 +87,35 @@ export default function EnterpriseScreen() {
     await workspace.mutate('/enterprise/schedules', { title: scheduleForm.title, assetId: scheduleForm.assetId, assigneeId: scheduleForm.assigneeId, mode: scheduleForm.mode, dueAt: deadline.toISOString(), intervalHours: Number(scheduleForm.intervalHours), dueHours: Number(scheduleForm.dueHours), priority: scheduleForm.priority, instructions: scheduleForm.instructions, checklistId: checklist.id, checklistVersion: checklist.version, checklistName: checklist.name, checklistItems: checklist.items.map(({ passed: _passed, ...item }) => item), assemblyTemplate: scheduleForm.mode === 'assembly' ? TemplateSchema.parse(reference) : null });
     setScheduleOpen(false);
   });
+  const statusTitle = (key: string) => ({
+    assigned: tr('Được giao', 'Assigned'),
+    in_progress: tr('Đang thực hiện', 'In Progress'),
+    submitted: tr('Chờ QA phê duyệt', 'Awaiting QA Review'),
+    approved: tr('Đã phê duyệt', 'Approved'),
+    changes_requested: tr('Yêu cầu kiểm tra lại', 'Reinspection Requested'),
+    cancelled: tr('Đã hủy', 'Cancelled'),
+  } as Record<string, string>)[key] ?? key.replace(/_/g, ' ');
+  const statusVariant = (key: string): 'success' | 'warning' | 'destructive' | 'info' | 'secondary' =>
+    key === 'approved' ? 'success' : key === 'submitted' || key === 'changes_requested' ? 'warning' : key === 'cancelled' ? 'destructive' : key === 'in_progress' ? 'info' : 'secondary';
   const tabs = [{ key: 'overview', label: tr('Điều hành', 'Overview') }, { key: 'sites', label: tr('Nhà máy', 'Sites') }, ...(manager ? [{ key: 'sops', label: 'SOP / Checklists' }, { key: 'schedules', label: tr('Lịch định kỳ', 'Recurring inspections') }] : []), { key: 'sessions', label: tr('Phiên đăng nhập', 'Sessions') }, ...(admin ? [{ key: 'service', label: tr('Dịch vụ', 'Service health') }] : [])];
-  return <AppShell title={tr('Trung tâm điều hành', 'Operations center')} subtitle={tr('Vận hành theo phạm vi nhà máy và vai trò được cấp', 'Operations within your authorized sites and role')} rightActions={<View style={styles.row}><Button variant="outline" loading={workspace.refreshing} onPress={workspace.refresh}>{tr('Làm mới', 'Refresh')}</Button><Button variant="ghost" onPress={() => router.replace('/workspace')}>{tr('Nhiệm vụ', 'Tasks')}</Button></View>}>
+  return <AppShell title={tr('Trung tâm điều hành', 'Operations center')} subtitle={tr('Vận hành theo phạm vi nhà máy và vai trò được cấp', 'Operations within your authorized sites and role')} rightActions={<View style={styles.row}><Button variant="outline" size="sm" loading={workspace.refreshing} onPress={workspace.refresh}>{tr('Làm mới', 'Refresh')}</Button><Button variant="ghost" size="sm" onPress={() => router.replace('/workspace')}>{tr('Nhiệm vụ', 'Tasks')}</Button></View>}>
     <View style={styles.stack}>
-      <View style={styles.row}>{tabs.map((item) => <Button testID={`enterprise-tab-${item.key}`} key={item.key} variant={tab === item.key ? 'default' : 'outline'} onPress={() => { setTab(item.key); setError(''); setNotice(''); }}>{item.label}</Button>)}</View>
+      <ButtonTabStrip
+        value={tab}
+        onValueChange={(next) => { setTab(next); setError(''); setNotice(''); }}
+        items={tabs.map((item) => ({ value: item.key, label: item.label, testID: `enterprise-tab-${item.key}` }))}
+      />
       {error && <Alert variant="destructive" title={tr('Thao tác thất bại', 'Action failed')} description={error} />}
       {notice && <Alert variant="success" title={tr('Hoàn tất', 'Done')} description={notice} />}
       {workspace.error && <Alert variant="warning" title={tr('Kết nối', 'Connection')} description={workspace.error} />}
       {tab === 'overview' && <>
-        <View style={styles.row}>{[{ label: tr('Nhà máy được phép', 'Authorized sites'), value: plants.length }, { label: tr('Hồ sơ', 'Inspections'), value: statistics?.inspections ?? 0 }, { label: tr('Chờ duyệt', 'Awaiting review'), value: statistics?.taskStatuses.submitted ?? 0 }, { label: tr('Quá hạn', 'Overdue'), value: statistics?.overdue ?? 0 }].map((item) => <Card key={item.label} style={{ flexGrow: 1, minWidth: 150 }}><CardContent style={{ gap: 8, paddingTop: 18 }}><Text style={muted}>{item.label}</Text><Text style={{ color: colors.foreground, fontSize: 30, fontWeight: '700' }}>{item.value}</Text></CardContent></Card>)}</View>
-        <Card><CardHeader><CardTitle>{tr('Trạng thái công việc', 'Task status')}</CardTitle></CardHeader><CardContent style={styles.stack}>{Object.entries(statistics?.taskStatuses ?? {}).map(([status, count]) => <View key={status} style={styles.row}><Text style={{ ...text, flex: 1 }}>{status.replace(/_/g, ' ')}</Text><Badge variant="secondary">{count}</Badge></View>)}</CardContent></Card>
+        <View style={styles.row}>
+          <StatCard title={tr('Nhà máy được phép', 'Authorized sites')} value={plants.length} tone="info" style={{ flex: 1, minWidth: 150 }} />
+          <StatCard title={tr('Hồ sơ', 'Inspections')} value={statistics?.inspections ?? 0} style={{ flex: 1, minWidth: 150 }} />
+          <StatCard title={tr('Chờ duyệt', 'Awaiting review')} value={statistics?.taskStatuses.submitted ?? 0} tone={(statistics?.taskStatuses.submitted ?? 0) > 0 ? 'warning' : 'default'} style={{ flex: 1, minWidth: 150 }} />
+          <StatCard title={tr('Quá hạn', 'Overdue')} value={statistics?.overdue ?? 0} tone={(statistics?.overdue ?? 0) > 0 ? 'destructive' : 'success'} style={{ flex: 1, minWidth: 150 }} />
+        </View>
+        <Card><CardHeader bordered><CardTitle>{tr('Phân bổ trạng thái nhiệm vụ', 'Task pipeline breakdown')}</CardTitle></CardHeader><CardContent style={{ paddingTop: 14 }}><View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>{Object.entries(statistics?.taskStatuses ?? {}).map(([status, count]) => <View key={status} style={{ flexGrow: 1, flexBasis: 240, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 14, paddingVertical: 11, borderRadius: 8, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.canvasSubtle }}><Text style={{ ...text, fontWeight: '500' }}>{statusTitle(status)}</Text><Badge variant={statusVariant(status)} dot>{count}</Badge></View>)}</View></CardContent></Card>
         <Alert variant="info" title={tr('Hồ sơ và truy vết', 'Evidence and traceability')} description={tr('Nhiệm vụ giữ snapshot checklist và số phiên bản. Bằng chứng đã ký không bị sửa khi xuất bản SOP mới. Kết quả AI cần QC xác nhận.', 'Tasks retain their checklist snapshot and version. Publishing a new SOP preserves signed evidence. AI findings require independent QC review.')} />
       </>}
       {tab === 'sites' && <>

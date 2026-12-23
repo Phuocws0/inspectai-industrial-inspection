@@ -5,7 +5,7 @@ import { Image, StyleSheet, Text, View, useWindowDimensions } from 'react-native
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { AppShell } from '@/components/layout/AppShell';
-import { Alert, Badge, Button, Card, CardContent, CardHeader, CardTitle, Dialog, Input, QrCodeSvg, Select, Switch, StatCard } from '@/components/ui';
+import { Alert, Badge, Button, ButtonTabStrip, Card, CardContent, CardHeader, CardTitle, Dialog, Input, QrCodeSvg, Select, Switch, StatCard } from '@/components/ui';
 import { AssetScanner } from '@/components/inspection/AssetScanner';
 import { useI18n } from '@/i18n/I18nProvider';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -136,7 +136,7 @@ export default function WorkspaceScreen() {
 
   return <AppShell title={tr('Nhiệm vụ & quản lý', 'Tasks & management')} subtitle={`${user.name} · ${roleLabel(user.role)}`} rightActions={<View style={[styles.row, styles.headerActions]}><Button variant="outline" size="sm" loading={refreshing} onPress={refresh}>{tr('Làm mới', 'Refresh')}</Button><Button testID="open-enterprise" variant="outline" size="sm" onPress={() => router.push('/enterprise')}>{tr('Điều hành', 'Operations center')}</Button><Button testID="open-product" variant="outline" size="sm" onPress={() => router.push('/product')}>{tr('Bảo trì & AI', 'Maintenance & AI')}</Button><Button variant="ghost" size="sm" onPress={() => router.replace('/')}>{tr('Tổng quan', 'Dashboard')}</Button></View>}>
     <View style={styles.stack}>
-      <View style={styles.row}>{tabs.map((item) => <Button key={item.value} variant={tab === item.value ? 'default' : 'outline'} onPress={() => { setTab(item.value); setError(''); setMessage(''); }}>{item.label}</Button>)}</View>
+      <ButtonTabStrip items={tabs} value={tab} onValueChange={(next) => { setTab(next); setError(''); setMessage(''); }} />
       {connectionError && <Alert variant="warning" title={tr('Chưa cập nhật được dữ liệu', 'Could not refresh workspace')} description={connectionError} />}
       {error && <Alert variant="destructive" title={tr('Không thể hoàn thành', 'Action failed')} description={error} />}
       {message && <Alert variant="success" title={tr('Hoàn tất', 'Done')} description={message} />}
@@ -147,10 +147,42 @@ export default function WorkspaceScreen() {
           <StatCard title={tr('Quá hạn', 'Overdue')} value={taskStats?.overdue ?? 0} tone="destructive" onPress={() => setTaskFilter('overdue')} style={{ flex: 1, minWidth: 145 }} />
           <StatCard title={tr('Đã duyệt', 'Approved')} value={taskStats?.taskStatuses.approved ?? 0} tone="success" style={{ flex: 1, minWidth: 145 }} />
         </View>
-        <View style={styles.row}>{(['cards', 'table', 'board'] as const).map((view) => <Button key={view} size="sm" variant={taskView === view ? 'default' : 'outline'} onPress={() => { setTaskView(view); setSelectedTaskId(undefined); }}>{({ cards: tr('Thẻ', 'Cards'), table: tr('Bảng', 'Table'), board: tr('Board tiến độ', 'Board') })[view]}</Button>)}<Text style={{ ...mutedStyle, marginLeft: 'auto', fontSize: 12 }}>{filteredTasks.length} / {tasks.length} {tr('nhiệm vụ đã tải', 'loaded tasks')}</Text></View>
-        <Input testID="task-search" placeholder={tr('Tìm nhiệm vụ, thiết bị hoặc người thực hiện…', 'Search tasks, equipment or assignees…')} value={taskSearch} onChangeText={setTaskSearch} />
-        <View style={styles.row}>{manager && <Button testID="create-task" onPress={() => setTaskFormOpen(true)}>{tr('Giao nhiệm vụ', 'Assign inspection')}</Button>}<Select style={{ width: width >= 1000 ? 190 : '100%' }} value={taskFilter} onValueChange={setTaskFilter} options={[{ value: 'all', label: tr('Tất cả', 'All tasks') }, { value: 'mine', label: tr('Việc của tôi', 'My tasks') }, { value: 'submitted', label: tr('Chờ duyệt', 'Awaiting review') }, { value: 'overdue', label: tr('Quá hạn', 'Overdue') }]} /><Select style={{ width: width >= 1000 ? 170 : '100%' }} value={priorityFilter} onValueChange={setPriorityFilter} options={[{ value: 'all', label: tr('Mọi ưu tiên', 'All priorities') }, ...(Object.keys(priorities) as (keyof typeof priorities)[]).map((value) => ({ value, label: priorities[value] }))]} /><Select style={{ width: width >= 1000 ? 250 : '100%' }} value={siteFilter} onValueChange={setSiteFilter} options={[{ value: 'all', label: tr('Mọi nhà máy được phép', 'All authorized sites') }, ...plants.map((plant) => ({ value: plant.id, label: plant.name }))]} />{(focusedTaskId || taskSearch || taskFilter !== 'all' || priorityFilter !== 'all' || siteFilter !== 'all') && <Button size="sm" variant="ghost" onPress={() => { setFocusedTaskId(''); setTaskSearch(''); setTaskFilter('all'); setPriorityFilter('all'); setSiteFilter('all'); }}>{tr('Xóa bộ lọc', 'Clear filters')}</Button>}</View>
-        {!filteredTasks.length && <Text style={mutedStyle}>{tr('Chưa có nhiệm vụ phù hợp.', 'No matching tasks.')}</Text>}
+        <Card padding="sm">
+          <View style={styles.stack}>
+            <View style={[styles.row, { justifyContent: 'space-between' }]}>
+              <ButtonTabStrip
+                value={taskView}
+                onValueChange={(view) => { setTaskView(view); setSelectedTaskId(undefined); }}
+                items={[
+                  { value: 'cards', label: tr('Thẻ', 'Cards') },
+                  { value: 'table', label: tr('Bảng', 'Table') },
+                  { value: 'board', label: tr('Board tiến độ', 'Board') },
+                ]}
+              />
+              <View style={styles.row}>
+                <Text style={{ ...mutedStyle, fontSize: 12 }}>{filteredTasks.length} / {tasks.length} {tr('nhiệm vụ đã tải', 'loaded tasks')}</Text>
+                {manager && <Button testID="create-task" size="sm" onPress={() => setTaskFormOpen(true)}>{tr('Giao nhiệm vụ', 'Assign inspection')}</Button>}
+              </View>
+            </View>
+            <View style={{ flexDirection: width >= 1000 ? 'row' : 'column', gap: 10, alignItems: width >= 1000 ? 'center' : 'stretch' }}>
+              <View style={{ flex: width >= 1000 ? 1.4 : undefined }}>
+                <Input testID="task-search" placeholder={tr('Tìm nhiệm vụ, thiết bị hoặc người thực hiện…', 'Search tasks, equipment or assignees…')} value={taskSearch} onChangeText={setTaskSearch} />
+              </View>
+              <Select style={{ width: width >= 1000 ? 175 : '100%' }} value={taskFilter} onValueChange={setTaskFilter} options={[{ value: 'all', label: tr('Tất cả', 'All tasks') }, { value: 'mine', label: tr('Việc của tôi', 'My tasks') }, { value: 'submitted', label: tr('Chờ duyệt', 'Awaiting review') }, { value: 'overdue', label: tr('Quá hạn', 'Overdue') }]} />
+              <Select style={{ width: width >= 1000 ? 160 : '100%' }} value={priorityFilter} onValueChange={setPriorityFilter} options={[{ value: 'all', label: tr('Mọi ưu tiên', 'All priorities') }, ...(Object.keys(priorities) as (keyof typeof priorities)[]).map((value) => ({ value, label: priorities[value] }))]} />
+              <Select style={{ width: width >= 1000 ? 220 : '100%' }} value={siteFilter} onValueChange={setSiteFilter} options={[{ value: 'all', label: tr('Mọi nhà máy được phép', 'All authorized sites') }, ...plants.map((plant) => ({ value: plant.id, label: plant.name }))]} />
+              {(focusedTaskId || taskSearch || taskFilter !== 'all' || priorityFilter !== 'all' || siteFilter !== 'all') && <Button size="sm" variant="ghost" onPress={() => { setFocusedTaskId(''); setTaskSearch(''); setTaskFilter('all'); setPriorityFilter('all'); setSiteFilter('all'); }}>{tr('Xóa bộ lọc', 'Clear filters')}</Button>}
+            </View>
+          </View>
+        </Card>
+        {!filteredTasks.length && (
+          <Card variant="subtle" padding="lg">
+            <View style={{ alignItems: 'center', gap: 6, paddingVertical: 12 }}>
+              <Text style={{ ...textStyle, fontWeight: '600', fontSize: 15 }}>{tr('Chưa có nhiệm vụ phù hợp.', 'No matching tasks.')}</Text>
+              <Text style={{ ...mutedStyle, fontSize: 13, textAlign: 'center' }}>{tr('Giao nhiệm vụ kiểm định mới hoặc điều chỉnh bộ lọc tìm kiếm.', 'Assign a new inspection task or clear active search filters.')}</Text>
+            </View>
+          </Card>
+        )}
         {taskView !== 'cards' && filteredTasks.length > 0 && <TaskCollection tasks={filteredTasks} assets={assets} users={users} view={taskView} selected={selectedTaskId} onSelect={setSelectedTaskId} />}
         {taskView !== 'cards' && displayedTasks.length > 0 && <View style={styles.row}><Text style={{ ...textStyle, fontSize: 16, fontWeight: '600' }}>{tr('Chi tiết và xử lý nhiệm vụ', 'Task details & actions')}</Text><Button size="sm" variant="ghost" onPress={() => setSelectedTaskId(undefined)}>{tr('Đóng chi tiết', 'Close details')}</Button></View>}
         {displayedTasks.map((task) => {

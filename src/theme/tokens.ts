@@ -66,34 +66,34 @@ export interface ThemeColors {
 }
 
 export const LIGHT_COLORS: ThemeColors = {
-  background: '#F8FAFC',
-  canvasSubtle: '#FAFAFA',
+  background: '#F3F6FA',
+  canvasSubtle: '#F8FAFC',
   card: '#FFFFFF',
   cardElevated: '#FFFFFF',
   popover: '#FFFFFF',
-  secondary: '#F4F4F5',
-  muted: '#F4F4F5',
-  accent: '#F4F4F5',
-  hover: '#EFEFF1',
-  overlay: 'rgba(9, 9, 11, 0.45)',
+  secondary: '#EEF2F7',
+  muted: '#EEF2F7',
+  accent: '#EBF1FA',
+  hover: '#E4EAF2',
+  overlay: 'rgba(15, 23, 42, 0.48)',
 
-  border: '#E4E4E7',
-  borderStrong: '#D4D4D8',
-  input: '#E4E4E7',
-  ring: '#18181B',
-  ringSubtle: 'rgba(24, 24, 27, 0.12)',
+  border: '#DCE3EE',
+  borderStrong: '#C3CEDE',
+  input: '#CBD5E1',
+  ring: '#1E40AF',
+  ringSubtle: 'rgba(30, 64, 175, 0.14)',
 
-  foreground: '#09090B',
-  secondaryForeground: '#18181B',
-  mutedForeground: '#71717A',
-  subtleForeground: '#A1A1AA',
+  foreground: '#0F172A',
+  secondaryForeground: '#1E293B',
+  mutedForeground: '#526075',
+  subtleForeground: '#7E8DA4',
 
-  primary: '#18181B',
-  primaryForeground: '#FAFAFA',
-  primaryPressed: '#27272A',
+  primary: '#1E40AF',
+  primaryForeground: '#FFFFFF',
+  primaryPressed: '#1E3A8A',
 
   destructive: '#DC2626',
-  destructiveForeground: '#FAFAFA',
+  destructiveForeground: '#FFFFFF',
   destructivePressed: '#B91C1C',
 
   status: {
@@ -141,34 +141,34 @@ export const LIGHT_COLORS: ThemeColors = {
 };
 
 export const DARK_COLORS: ThemeColors = {
-  background: '#09090B',
-  canvasSubtle: '#0C0C0F',
-  card: '#111114',
-  cardElevated: '#18181B',
-  popover: '#18181B',
-  secondary: '#27272A',
-  muted: '#1C1C20',
-  accent: '#27272A',
-  hover: '#222226',
-  overlay: 'rgba(0, 0, 0, 0.72)',
+  background: '#0B0F17',
+  canvasSubtle: '#0F1520',
+  card: '#131B28',
+  cardElevated: '#182232',
+  popover: '#182232',
+  secondary: '#1E293B',
+  muted: '#172030',
+  accent: '#1E2D45',
+  hover: '#243146',
+  overlay: 'rgba(3, 7, 18, 0.74)',
 
-  border: '#27272A',
-  borderStrong: '#3F3F46',
-  input: '#27272A',
-  ring: '#D4D4D8',
-  ringSubtle: 'rgba(250, 250, 250, 0.14)',
+  border: '#233044',
+  borderStrong: '#33445E',
+  input: '#29374D',
+  ring: '#3B82F6',
+  ringSubtle: 'rgba(59, 130, 246, 0.22)',
 
-  foreground: '#FAFAFA',
-  secondaryForeground: '#F4F4F5',
-  mutedForeground: '#A1A1AA',
-  subtleForeground: '#71717A',
+  foreground: '#F1F5F9',
+  secondaryForeground: '#E2E8F0',
+  mutedForeground: '#94A3B8',
+  subtleForeground: '#64748B',
 
-  primary: '#FAFAFA',
-  primaryForeground: '#09090B',
-  primaryPressed: '#E4E4E7',
+  primary: '#2563EB',
+  primaryForeground: '#FFFFFF',
+  primaryPressed: '#1D4ED8',
 
   destructive: '#E11D48',
-  destructiveForeground: '#FAFAFA',
+  destructiveForeground: '#FFFFFF',
   destructivePressed: '#BE123C',
 
   status: {
@@ -229,11 +229,11 @@ export const SPACING = {
 
 export const RADIUS = {
   xs: 4,
-  sm: 6,
-  md: 8,
-  lg: 10,
-  xl: 12,
-  xxl: 16,
+  sm: 5,
+  md: 6,
+  lg: 8,
+  xl: 10,
+  xxl: 12,
   full: 9999,
 } as const;
 
@@ -441,5 +441,5 @@ export const DESIGN_TOKENS = {
   spacing: SPACING,
   radius: RADIUS,
   typography: TYPOGRAPHY,
-  maxContentWidth: 1280,
+  maxContentWidth: 1340,
 } as const;

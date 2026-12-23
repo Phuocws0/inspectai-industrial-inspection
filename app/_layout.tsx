@@ -1,18 +1,21 @@
 import { SessionProvider, useSession } from '@/store/SessionContext';
 import { WorkspaceProvider, useWorkspace } from '@/store/WorkspaceContext';
 import { SessionGate } from '@/components/SessionGate';
-import { Button } from '@/components/ui';
+import { EnterpriseSidebar } from '@/components/layout/EnterpriseSidebar';
+import { Badge, Button } from '@/components/ui';
 import '../global.css';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Platform, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
-import { Stack, useRouter } from 'expo-router';
+import { Stack, usePathname, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import {
   SafeAreaProvider,
   useSafeAreaInsets,
 } from 'react-native-safe-area-context';
 import {
+  Building2,
   ClipboardCheck,
+  ClipboardList,
   Cpu,
   Download,
   FileCheck2,
@@ -22,9 +25,11 @@ import {
   LayoutDashboard,
   Moon,
   RefreshCw,
-  ScanSearch,
+  ScanEye,
   Settings,
+  ShieldCheck,
   Sun,
+  Wrench,
 } from 'lucide-react-native';
 import {
   CommandPalette,
@@ -61,8 +66,21 @@ export function openCommandPalette(): void {
   }
 }
 
+function resolveSectionLabel(pathname: string, vi: boolean): string {
+  if (pathname.startsWith('/trained-inspection')) return vi ? 'Kiểm định AI thực tế' : 'AI Visual Inspection';
+  if (pathname.startsWith('/workspace')) return vi ? 'Nhiệm vụ & Phê duyệt' : 'Tasks & Approvals';
+  if (pathname.startsWith('/product')) return vi ? 'Bảo trì & Vòng lặp AI' : 'Maintenance & CAPA';
+  if (pathname.startsWith('/enterprise')) return vi ? 'Trung tâm điều hành' : 'Operations Center';
+  if (pathname.startsWith('/inspections') || pathname.startsWith('/inspection/')) return vi ? 'Sổ cái chứng nhận' : 'Compliance Ledger';
+  if (pathname.startsWith('/assets') || pathname.startsWith('/asset/')) return vi ? 'Danh mục thiết bị' : 'Asset Registry';
+  if (pathname.startsWith('/inspect')) return vi ? 'Phòng mẫu & Lô AQL' : 'Specimen & AQL Lab';
+  if (pathname.startsWith('/settings')) return vi ? 'Cấu hình hệ thống' : 'System Settings';
+  return vi ? 'Tổng quan vận hành' : 'Operations Overview';
+}
+
 function RootNavigator(): React.JSX.Element {
   const router = useRouter();
+  const pathname = usePathname() || '/';
   const session = useSession()!;
   const workspace = useWorkspace();
   const { isDark, colors, toggleTheme } = useTheme();
@@ -82,6 +100,7 @@ function RootNavigator(): React.JSX.Element {
   const analytics = useInspectionAnalytics();
   const insets = useSafeAreaInsets();
   const { width: screenWidth } = useWindowDimensions();
+  const isDesktopShell = screenWidth >= 900;
   const narrowTopBar = screenWidth < 380;
   const [cmdOpen, setCmdOpen] = useState(false);
 
@@ -200,12 +219,12 @@ function RootNavigator(): React.JSX.Element {
       {
         id: 'action-new-inspection',
         title: t('dashboard.quickInspect'),
-        subtitle: t('inspect.subtitle'),
+        subtitle: lang === 'vi' ? 'YOLO11 WBF3, PatchCore & kiểm tra lắp ráp' : 'YOLO11 WBF3, PatchCore & assembly verification',
         group: quickActionsGroup,
         shortcut: 'N',
-        keywords: ['new', 'scan', 'camera', 'ai', 'kiem tra'],
-        icon: <ScanSearch size={15} color={colors.foreground} />,
-        onSelect: () => router.push('/inspect'),
+        keywords: ['new', 'scan', 'camera', 'ai', 'patchcore', 'yolo', 'kiem tra'],
+        icon: <ScanEye size={15} color={colors.foreground} />,
+        onSelect: () => router.push('/trained-inspection'),
       },
       {
         id: 'action-batch-aql',
@@ -276,6 +295,42 @@ function RootNavigator(): React.JSX.Element {
         keywords: ['home', 'overview', 'kpi', 'tong quan'],
         icon: <LayoutDashboard size={15} color={colors.mutedForeground} />,
         onSelect: () => router.navigate('/'),
+      },
+      {
+        id: 'nav-trained-ai',
+        title: lang === 'vi' ? 'Kiểm định AI thực tế' : 'AI Visual Inspection',
+        subtitle: 'YOLO11 WBF3 · PatchCore',
+        group: navGroup,
+        keywords: ['trained', 'yolo', 'patchcore', 'surface', 'connector'],
+        icon: <ScanEye size={15} color={colors.mutedForeground} />,
+        onSelect: () => router.navigate('/trained-inspection'),
+      },
+      {
+        id: 'nav-workspace',
+        title: lang === 'vi' ? 'Nhiệm vụ & Phê duyệt' : 'Tasks & Approvals',
+        subtitle: lang === 'vi' ? 'Giao việc, duyệt hồ sơ & quản lý nhân sự' : 'Assignments, approvals & equipment registry',
+        group: navGroup,
+        keywords: ['tasks', 'workspace', 'approvals', 'nhiem vu'],
+        icon: <ClipboardList size={15} color={colors.mutedForeground} />,
+        onSelect: () => router.navigate('/workspace'),
+      },
+      {
+        id: 'nav-product',
+        title: lang === 'vi' ? 'Bảo trì & Vòng lặp AI' : 'Maintenance & CAPA',
+        subtitle: lang === 'vi' ? 'Lệnh sửa chữa, tái kiểm định & phản hồi AI' : 'Work orders, reinspection & AI analytics',
+        group: navGroup,
+        keywords: ['maintenance', 'repair', 'capa', 'feedback', 'bao tri'],
+        icon: <Wrench size={15} color={colors.mutedForeground} />,
+        onSelect: () => router.navigate('/product'),
+      },
+      {
+        id: 'nav-enterprise',
+        title: lang === 'vi' ? 'Trung tâm điều hành' : 'Operations Center',
+        subtitle: lang === 'vi' ? 'Nhà máy, SOP phiên bản & lịch định kỳ' : 'Sites, versioned SOPs & recurring schedules',
+        group: navGroup,
+        keywords: ['enterprise', 'operations', 'sop', 'sites', 'schedules'],
+        icon: <Building2 size={15} color={colors.mutedForeground} />,
+        onSelect: () => router.navigate('/enterprise'),
       },
       {
         id: 'nav-reports',
@@ -393,30 +448,113 @@ function RootNavigator(): React.JSX.Element {
     router,
   ]);
 
+  const vi = lang === 'vi';
+  const unreadDot = workspace.snapshot?.notifications.some((n) => !n.readAt) ? ' •' : '';
+  const roleShort =
+    session.user?.role === 'plant_manager'
+      ? vi ? 'Quản lý' : 'Plant Manager'
+      : session.user?.role === 'qa_lead'
+        ? vi ? 'Trưởng QA' : 'QA Lead'
+        : vi ? 'QC' : 'QC Inspector';
+
   return (
-    <View style={[styles.root, { backgroundColor: colors.background }]}>
+    <View style={[styles.root, { backgroundColor: colors.background, flexDirection: isDesktopShell ? 'row' : 'column' }]}>
       <StatusBar style={isDark ? 'light' : 'dark'} />
 
-      <View style={{ paddingHorizontal: narrowTopBar ? 10 : 16, paddingTop: Platform.OS === 'web' ? 8 : insets.top + 4, paddingBottom: 8, flexDirection: 'row', gap: narrowTopBar ? 6 : 8, alignItems: 'center', borderBottomWidth: 1, borderColor: colors.border }}>
-        <Button testID="open-workspace" size="sm" variant="outline" onPress={() => router.push('/workspace')}>{narrowTopBar ? (lang === 'vi' ? 'Nhiệm vụ' : 'Workspace') : (lang === 'vi' ? 'Nhiệm vụ & quản lý' : 'Tasks & management')}{workspace.snapshot?.notifications.some((n) => !n.readAt) ? ' •' : ''}</Button>
-        <Text numberOfLines={1} style={{ color: colors.mutedForeground, flex: 1, minWidth: 0, fontSize: narrowTopBar ? 12 : 14 }}>{session.user?.name}</Text>
-        <Button size="sm" variant="ghost" style={{ flexShrink: 0 }} onPress={() => void session.logout().catch(() => {})}>{lang === 'vi' ? 'Đăng xuất' : 'Sign out'}</Button>
+      {isDesktopShell ? (
+        <EnterpriseSidebar onOpenCommandPalette={openPalette} />
+      ) : null}
+
+      <View style={styles.mainColumn}>
+        <View
+          style={[
+            styles.topHeaderBar,
+            {
+              backgroundColor: colors.card,
+              borderBottomColor: colors.border,
+              paddingHorizontal: narrowTopBar ? 10 : isDesktopShell ? 24 : 16,
+              paddingTop: Platform.OS === 'web' ? 0 : insets.top,
+              height: (Platform.OS === 'web' ? 0 : insets.top) + (isDesktopShell ? 54 : 48),
+              gap: narrowTopBar ? 6 : 10,
+            },
+          ]}
+        >
+          {isDesktopShell ? (
+            <View style={styles.breadcrumbGroup}>
+              <Text style={{ fontSize: 12.5, color: colors.subtleForeground, fontWeight: '500' }}>
+                InspectAI
+              </Text>
+              <Text style={{ fontSize: 12.5, color: colors.borderStrong }}>/</Text>
+              <Text
+                numberOfLines={1}
+                style={{ fontSize: 13, color: colors.foreground, fontWeight: '600' }}
+              >
+                {resolveSectionLabel(pathname, vi)}
+              </Text>
+            </View>
+          ) : !narrowTopBar ? (
+            <View style={[styles.mobileShield, { backgroundColor: colors.primary }]}>
+              <ShieldCheck size={15} strokeWidth={2.2} color={colors.primaryForeground} />
+            </View>
+          ) : null}
+
+          <Button
+            testID="open-workspace"
+            size="sm"
+            variant={pathname.startsWith('/workspace') ? 'secondary' : 'outline'}
+            onPress={() => router.push('/workspace')}
+          >
+            {`${narrowTopBar ? (vi ? 'Nhiệm vụ' : 'Workspace') : (vi ? 'Nhiệm vụ & quản lý' : 'Tasks & management')}${unreadDot}`}
+          </Button>
+
+          <View style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', justifyContent: isDesktopShell ? 'flex-end' : 'flex-start', gap: 8 }}>
+            <Text
+              numberOfLines={1}
+              style={{
+                color: isDesktopShell ? colors.foreground : colors.mutedForeground,
+                fontWeight: isDesktopShell ? '500' : '400',
+                flexShrink: 1,
+                minWidth: 0,
+                fontSize: narrowTopBar ? 12 : 13,
+              }}
+            >
+              {session.user?.name}
+            </Text>
+            {isDesktopShell && session.user?.role ? (
+              <Badge variant="secondary" size="sm">
+                {roleShort}
+              </Badge>
+            ) : null}
+          </View>
+
+          <Button
+            size="sm"
+            variant="ghost"
+            style={{ flexShrink: 0 }}
+            onPress={() => void session.logout().catch(() => {})}
+          >
+            {vi ? 'Đăng xuất' : 'Sign out'}
+          </Button>
+        </View>
+
+        <View style={styles.stackContainer}>
+          <Stack
+            screenOptions={{
+              headerShown: false,
+              contentStyle: { backgroundColor: colors.background },
+              animation: Platform.OS === 'web' ? 'none' : 'default',
+            }}
+          >
+            <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+            <Stack.Screen name="enterprise" options={{ headerShown: false }} />
+            <Stack.Screen name="workspace" options={{ headerShown: false }} />
+            <Stack.Screen name="product" options={{ headerShown: false }} />
+            <Stack.Screen name="trained-inspection" options={{ headerShown: false }} />
+            <Stack.Screen name="inspection/[id]" options={{ headerShown: false }} />
+            <Stack.Screen name="asset/[id]" options={{ headerShown: false }} />
+          </Stack>
+        </View>
       </View>
-      <Stack
-        screenOptions={{
-          headerShown: false,
-          contentStyle: { backgroundColor: colors.background },
-          animation: Platform.OS === 'web' ? 'none' : 'default',
-        }}
-      >
-        <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-        <Stack.Screen name="enterprise" options={{ headerShown: false }} />
-        <Stack.Screen name="workspace" options={{ headerShown: false }} />
-        <Stack.Screen name="product" options={{ headerShown: false }} />
-        <Stack.Screen name="trained-inspection" options={{ headerShown: false }} />
-        <Stack.Screen name="inspection/[id]" options={{ headerShown: false }} />
-        <Stack.Screen name="asset/[id]" options={{ headerShown: false }} />
-      </Stack>
 
       <CommandPalette
         open={cmdOpen}
@@ -463,6 +601,36 @@ export default function RootLayout(): React.JSX.Element {
 
 const styles = StyleSheet.create({
   root: {
+    flex: 1,
+    minHeight: 0,
+    width: '100%',
+  },
+  mainColumn: {
+    flex: 1,
+    minWidth: 0,
+    minHeight: 0,
+  },
+  topHeaderBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderBottomWidth: 1,
+    flexShrink: 0,
+  },
+  breadcrumbGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginRight: 6,
+  },
+  mobileShield: {
+    width: 26,
+    height: 26,
+    borderRadius: 6,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  stackContainer: {
     flex: 1,
     minHeight: 0,
     width: '100%',

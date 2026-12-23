@@ -18,11 +18,14 @@ export {
 export { Badge, type BadgeProps, type BadgeSize, type BadgeVariant } from './Badge';
 export { Input, TextArea, type InputProps, type TextAreaProps } from './Input';
 export {
+  ButtonTabStrip,
   SegmentedTabs,
   Tabs,
   TabsContent,
   TabsList,
   TabsTrigger,
+  type ButtonTabItem,
+  type ButtonTabStripProps,
   type SegmentedTabOption,
   type SegmentedTabsProps,
   type TabsContentProps,
