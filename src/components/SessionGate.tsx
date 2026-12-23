@@ -94,18 +94,18 @@ export function SessionGate({ children }: { children: React.ReactNode }) {
     ? [
         {
           icon: Cpu,
-          title: 'Kiểm định quang học YOLO11 WBF3 & PatchCore',
-          desc: 'Phát hiện lỗi bề mặt thép, lắp ráp linh kiện và khoanh vùng bất thường theo dây chuyền chuẩn.',
+          title: 'Kiểm định quang học & đối chiếu mẫu chuẩn',
+          desc: 'Hỗ trợ phát hiện lỗi bề mặt, kiểm tra lắp ráp và khoanh vùng chi tiết bất thường theo từng dòng sản phẩm.',
         },
         {
           icon: CheckCircle2,
-          title: 'Xác nhận QC độc lập & chữ ký số truy vết',
-          desc: 'Mọi phát hiện AI bắt buộc qua bước thẩm định QC, khóa bằng chứng sau khi ký và xuất PDF chuẩn.',
+          title: 'Thẩm định QC độc lập & chữ ký xác nhận',
+          desc: 'Mọi phát hiện đều qua bước rà soát của kiểm định viên, tự động khóa biên bản sau khi ký và xuất báo cáo PDF.',
         },
         {
           icon: Server,
-          title: 'Đồng bộ đa nền tảng Web & Thiết bị di động',
-          desc: 'Hàng đợi ngoại tuyến theo tài khoản, phân quyền theo nhà máy và quy trình đóng vòng NCR / sửa chữa.',
+          title: 'Kết nối xuyên suốt Quản lý & Hiện trường',
+          desc: 'Phân quyền theo nhà máy, hỗ trợ lưu tạm khi mất sóng tại xưởng và theo dõi khép kín quy trình sửa chữa.',
         },
       ]
     : [
@@ -137,7 +137,9 @@ export function SessionGate({ children }: { children: React.ReactNode }) {
               </View>
               <View>
                 <Text style={styles.brandTitle}>InspectAI</Text>
-                <Text style={styles.brandVersion}>Enterprise Quality & Optical Inspection</Text>
+                <Text style={styles.brandVersion}>
+                  {vi ? 'Hệ thống Quản lý Chất lượng & Kiểm định Quang học' : 'Enterprise Quality & Optical Inspection'}
+                </Text>
               </View>
             </View>
 
@@ -216,7 +218,7 @@ export function SessionGate({ children }: { children: React.ReactNode }) {
                       : 'Sign in to workspace'}
                 </CardTitle>
                 <Badge variant={setup ? 'warning' : 'info'} size="sm">
-                  {setup ? (vi ? 'Khởi tạo' : 'Initial setup') : 'Workspace'}
+                  {setup ? (vi ? 'Khởi tạo' : 'Initial setup') : (vi ? 'Doanh nghiệp' : 'Workspace')}
                 </Badge>
               </View>
               <Text style={[TYPOGRAPHY.caption, { color: colors.mutedForeground, marginTop: 4 }]}>
@@ -348,7 +350,7 @@ export function SessionGate({ children }: { children: React.ReactNode }) {
                       ? 'Quay lại đăng nhập'
                       : 'Back to sign in'
                     : vi
-                      ? 'Thiết lập lần đầu / Kiểm tra backend'
+                      ? 'Thiết lập lần đầu / Kiểm tra kết nối'
                       : 'First-time setup / Check backend'}
                 </Button>
 

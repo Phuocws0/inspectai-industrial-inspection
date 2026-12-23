@@ -156,7 +156,7 @@ export default function WorkspaceScreen() {
                 items={[
                   { value: 'cards', label: tr('Thẻ', 'Cards') },
                   { value: 'table', label: tr('Bảng', 'Table') },
-                  { value: 'board', label: tr('Board tiến độ', 'Board') },
+                  { value: 'board', label: tr('Bảng tiến độ', 'Board') },
                 ]}
               />
               <View style={styles.row}>
@@ -229,8 +229,8 @@ export default function WorkspaceScreen() {
         {!snapshot?.notifications.length && <Text style={mutedStyle}>{tr('Chưa có thông báo.', 'No notifications.')}</Text>}
         {snapshot?.notifications.map((notice) => <Card key={notice.id}><CardHeader><CardTitle>{!notice.readAt ? '● ' : ''}{notice.title}</CardTitle></CardHeader><CardContent style={styles.stack}><Text style={textStyle}>{notice.message}</Text><Text style={mutedStyle}>{new Date(notice.createdAt).toLocaleString()}</Text>{notice.workOrderId && <Button variant="outline" onPress={() => router.push({ pathname: '/product', params: { orderId: notice.workOrderId! } })}>{tr('Mở lệnh sửa chữa','Open repair')}</Button>}{notice.taskId && <Button variant="outline" onPress={() => { setTab('tasks'); setTaskFilter('all'); setPriorityFilter('all'); setSiteFilter('all'); setTaskSearch(''); setFocusedTaskId(notice.taskId!); setSelectedTaskId(notice.taskId!); }}>{tr('Mở nhiệm vụ', 'Open task')}</Button>}</CardContent></Card>)}
       </>}
-      {tab === 'account' && <Card><CardHeader><CardTitle>{user.name}</CardTitle></CardHeader><CardContent style={styles.stack}><Text style={mutedStyle}>{user.email} · {roleLabel(user.role)}</Text><Text style={mutedStyle}>{session.base}</Text>
-        <Text style={textStyle}>{syncQueue.filter((item) => item.status !== 'synced').length} {tr('hồ sơ chờ đồng bộ', 'pending sync items')}</Text>
+      {tab === 'account' && <Card><CardHeader bordered><CardTitle>{user.name}</CardTitle></CardHeader><CardContent style={{ ...styles.stack, paddingTop: 14 }}><Text style={mutedStyle}>{user.email} · {roleLabel(user.role)}</Text>
+        <Text style={textStyle}>{syncQueue.filter((item) => item.status !== 'synced').length} {tr('hồ sơ chờ đồng bộ trên thiết bị', 'pending sync items')}</Text>
         <Input label={tr('Mật khẩu hiện tại', 'Current password')} secureTextEntry value={currentPassword} onChangeText={setCurrentPassword} />
         <Input label={tr('Mật khẩu mới (tối thiểu 10 ký tự)', 'New password (at least 10 characters)')} secureTextEntry value={newPassword} onChangeText={setNewPassword} />
         <Button disabled={busy || !currentPassword || newPassword.length < 10} onPress={() => execute(async () => { await workspaceRequest(session.base, '/auth/password', { method: 'POST', body: JSON.stringify({ currentPassword, newPassword }) }); await session.logout().catch(() => {}); }, tr('Đã đổi mật khẩu. Đăng nhập lại.', 'Password changed. Sign in again.'))}>{tr('Đổi mật khẩu & đăng xuất', 'Change password & sign out')}</Button>

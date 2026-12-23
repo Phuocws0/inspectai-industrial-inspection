@@ -586,7 +586,7 @@ export default function RootLayout(): React.JSX.Element {
     <ErrorBoundary>
       <SafeAreaProvider>
         <ThemeProvider initialMode="light">
-          <I18nProvider initialLang="en">
+          <I18nProvider initialLang="vi">
             <SessionProvider>
               <SessionGate>
                 <AuthenticatedWorkspace />

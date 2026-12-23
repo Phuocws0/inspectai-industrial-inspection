@@ -174,7 +174,14 @@ export default function ProductScreen() {
     <Select label={tr('Góc chụp','View')} value={String(index)} options={preview.evidence.map((item,i)=>({value:String(i),label:item.angle}))} onValueChange={(value)=>setIndex(Number(value))} />
     {preview.evidence[index] && <EvidencePhoto uri={preview.evidence[index].imageUri} defects={preview.defects.filter(d => (d.evidenceId ?? null) === preview.evidence[index].id)} />}
   </View>;
-  const tabs = [{value:'maintenance',label:tr('Bảo trì','Maintenance')},{value:'analytics',label:tr('AI & QC','AI & QC')},{value:'timeline',label:tr('Lịch sử thiết bị','Asset timeline')},...(manager?[{value:'feedback',label:tr('Dữ liệu phản hồi','Feedback dataset')}]:[]),{value:'demo',label:'Demo Center'}];
+  const modeLabel = (value: string) => ({
+    all: tr('Tất cả nhóm', 'All modes'),
+    surface: tr('Bề mặt kim loại', 'Surface'),
+    structure: tr('Cấu trúc chi tiết', 'Structure'),
+    assembly: tr('Kiểm tra lắp ráp', 'Assembly'),
+    electrical: tr('Đầu nối điện', 'Electrical'),
+  } as Record<string, string>)[value] ?? value;
+  const tabs = [{value:'maintenance',label:tr('Bảo trì','Maintenance')},{value:'analytics',label:tr('Chất lượng kiểm định','AI & QC')},{value:'timeline',label:tr('Lịch sử thiết bị','Asset timeline')},...(manager?[{value:'feedback',label:tr('Dữ liệu huấn luyện','Feedback dataset')}]:[]),{value:'demo',label:tr('Bộ mẫu thử nghiệm','Demo Center')}];
 
   const isWideForm = width >= 860;
 
@@ -193,7 +200,7 @@ export default function ProductScreen() {
         {manager && <Card><CardHeader bordered><CardTitle>{tr('Giao việc sửa chữa','Assign repair')}</CardTitle></CardHeader><CardContent style={[styles.stack, { paddingTop: 14 }]}>
           <View style={{ flexDirection: isWideForm ? 'row' : 'column', gap: 12, alignItems: isWideForm ? 'flex-start' : 'stretch' }}>
             <View style={{ flex: isWideForm ? 1.6 : undefined }}>
-              <Select testID="repair-source" label={tr('Hồ sơ FAIL đã phê duyệt','Approved failed inspection')} value={sourceId} options={inspections.filter(r=>r.approvalStatus==='approved'&&r.status==='fail'&&r.ncrStatus!=='verified'&&!orders.some(o=>o.inspectionId===r.id)).map(r=>({value:r.id,label:`${r.code} · ${r.assetName}`}))} onValueChange={setSourceId}/>
+              <Select testID="repair-source" label={tr('Hồ sơ không đạt đã phê duyệt','Approved failed inspection')} value={sourceId} options={inspections.filter(r=>r.approvalStatus==='approved'&&r.status==='fail'&&r.ncrStatus!=='verified'&&!orders.some(o=>o.inspectionId===r.id)).map(r=>({value:r.id,label:`${r.code} · ${r.assetName}`}))} onValueChange={setSourceId}/>
             </View>
             <View style={{ flex: isWideForm ? 1.1 : undefined }}>
               <Select testID="repair-assignee" label={tr('Người thực hiện','Assignee')} value={assignee} options={users.map(u=>({value:u.id,label:u.name}))} onValueChange={setAssignee}/>
@@ -242,15 +249,15 @@ export default function ProductScreen() {
           {selected.events.slice().reverse().map(event=><Text key={event.id} style={muted}>{new Date(event.time).toLocaleString()} · {event.actor} · {event.action} · {event.note}</Text>)}
         </CardContent></Card>}
       </>}
-      {tab==='analytics' && <Card><CardHeader bordered><CardTitle>{tr('Hiệu quả kiểm định AI/QC','AI/QC review metrics')}</CardTitle></CardHeader><CardContent style={[styles.stack, { paddingTop: 14 }]}>
+      {tab==='analytics' && <Card><CardHeader bordered><CardTitle>{tr('Thống kê thẩm định chất lượng','AI/QC review metrics')}</CardTitle></CardHeader><CardContent style={[styles.stack, { paddingTop: 14 }]}>
         <View style={{ flexDirection: isWideForm ? 'row' : 'column', gap: 12 }}>
           <View style={styles.panel}><Select label={tr('Nhà máy','Site')} value={plant} onValueChange={setPlant} options={[{value:'all',label:tr('Tất cả','All')},...(snapshot?.sites??[]).map(site=>({value:site.id,label:site.name}))]}/></View>
-          <View style={styles.panel}><Select label={tr('Chế độ','Mode')} value={mode} options={options(['all',...modes])} onValueChange={setMode}/></View>
+          <View style={styles.panel}><Select label={tr('Nhóm kiểm tra','Mode')} value={mode} options={['all',...modes].map((v)=>({value:v,label:modeLabel(v)}))} onValueChange={setMode}/></View>
           <View style={styles.panel}><Input label={tr('Từ ngày (YYYY-MM-DD)','From date (YYYY-MM-DD)')} placeholder="2026-12-01" value={since} onChangeText={setSince}/></View>
-          <View style={styles.panel}><Input label={tr('Phiên bản model','Model version (exact)')} placeholder="InspectAI-YOLO11/..." value={modelFilter} onChangeText={setModelFilter}/></View>
+          {!vi && <View style={styles.panel}><Input label="Model version (exact)" placeholder="InspectAI-YOLO11/..." value={modelFilter} onChangeText={setModelFilter}/></View>}
         </View>
         <View style={[styles.row, { justifyContent: 'space-between' }]}>
-          <Switch label={tr('Bao gồm dữ liệu demo & ảnh mẫu held-out','Include demo & held-out sample records')} checked={includeDemo} onCheckedChange={setIncludeDemo}/>
+          <Switch label={tr('Bao gồm dữ liệu mẫu thử nghiệm','Include demo & held-out sample records')} checked={includeDemo} onCheckedChange={setIncludeDemo}/>
           <Button size="sm" loading={busy} onPress={()=>execute(reloadAnalytics)}>{tr('Áp dụng bộ lọc','Apply filters')}</Button>
         </View>
         {analytics && <><View style={styles.row}>{Object.entries(analytics.totals).map(([key,value])=><View key={key} testID={`ai-count-${key}`} style={[styles.kpi,{borderColor:colors.border}]}><Text style={muted}>{kpiLabel(key)}</Text><Text style={[foreground,{fontSize:26,fontWeight:'700'}]}>{value}</Text></View>)}</View>
@@ -273,9 +280,9 @@ export default function ProductScreen() {
         <Select label={tr('Nhóm dữ liệu','Dataset mode')} value={exportMode} options={options(modes)} onValueChange={value=>setExportMode(value as TrainedInspectionMode)}/>
         <Button disabled={busy} onPress={()=>execute(()=>downloadProductFile(base,`/feedback/export?mode=${exportMode}`,`inspectai-feedback-${exportMode}.zip`,'application/zip'))}>{tr('Xuất YOLO/COCO + manifest','Export YOLO/COCO + manifest')}</Button>
       </CardContent></Card>}
-      {tab==='demo' && <Card><CardHeader><CardTitle>Demo Center</CardTitle></CardHeader><CardContent style={styles.stack}>
-        <Text style={muted}>{tr('Ảnh giữ riêng theo 4 chế độ. Tải ảnh mẫu trong màn YOLO, QC xác nhận, ký và đồng bộ.','Held-out images for all four modes. Select a sample in the YOLO screen, review, sign and sync.')}</Text>
-        {catalog.map(item=><View key={item.mode+(item.profile??'')} style={styles.listRow}><View style={{flex:1,minWidth:180}}><Text style={foreground}>{item.mode}{item.profile?' · expanded':''} · {item.count} {tr('ảnh mẫu','sample images')}</Text><Text style={muted}>{item.profile?'GC10 / 3CAD':({surface:'NEU-DET · surface defects',structure:'3CAD / MVTec · visible damage',assembly:'MVTec Screws · count / position',electrical:'MVTec LOCO · connector anomalies'}[item.mode])}</Text></View><Button size="sm" variant="outline" onPress={()=>router.push({pathname:'/trained-inspection',params:{mode:item.mode,profile:item.profile}})}>{tr('Thử kiểm định','Try inspection')}</Button></View>)}
+      {tab==='demo' && <Card><CardHeader bordered><CardTitle>{tr('Bộ mẫu thử nghiệm kiểm định','Demo Center')}</CardTitle></CardHeader><CardContent style={[styles.stack, { paddingTop: 14 }]}>
+        <Text style={muted}>{tr('Bộ ảnh mẫu chuẩn cho 4 nhóm nghiệp vụ để đào tạo nhân viên hoặc chạy thử quy trình duyệt và ký biên bản.','Held-out images for all four modes. Select a sample in the YOLO screen, review, sign and sync.')}</Text>
+        {catalog.map(item=><View key={item.mode+(item.profile??'')} style={[styles.listRow, { borderColor: colors.border }]}><View style={{flex:1,minWidth:180}}><Text style={[foreground, { fontWeight: '500' }]}>{modeLabel(item.mode)}{item.profile?(vi?' · hợp kim mở rộng':' · expanded'):''} · {item.count} {tr('ảnh mẫu','sample images')}</Text><Text style={muted}>{item.profile?tr('Nhôm & kim loại màu','GC10 / 3CAD'):({surface:tr('Lỗi bề mặt thép cán','NEU-DET · surface defects'),structure:tr('Hư hỏng cấu trúc chi tiết','3CAD / MVTec · visible damage'),assembly:tr('Đếm số lượng & vị trí lắp ráp','MVTec Screws · count / position'),electrical:tr('Kiểm tra đầu nối & dây dẫn','MVTec LOCO · connector anomalies')}[item.mode])}</Text></View><Button size="sm" variant="outline" onPress={()=>router.push({pathname:'/trained-inspection',params:{mode:item.mode,profile:item.profile}})}>{tr('Mở kiểm thử','Try inspection')}</Button></View>)}
         {manager&&<><Select label={tr('Site demo','Demo site')} value={demoSite} options={(snapshot?.sites??[]).map(site=>({value:site.id,label:site.name}))} onValueChange={setDemoSite}/>
           <Select label={tr('Kiểm định viên demo','Demo inspector')} value={assignee} options={users.map(u=>({value:u.id,label:u.name}))} onValueChange={setAssignee}/>
           <Button disabled={busy||!demoSite||!assignee} onPress={()=>execute(async()=>{await workspaceRequest(base,'/demo/setup',{method:'POST',body:JSON.stringify({plantId:demoSite,assigneeId:assignee})});await refresh();setNotice(tr('Đã chuẩn bị 4 nhiệm vụ demo.','Four demo assignments prepared.'));})}>{tr('Tạo thiết bị và nhiệm vụ demo','Prepare demo assets and tasks')}</Button></>}

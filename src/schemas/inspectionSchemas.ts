@@ -380,7 +380,7 @@ export const AiEngineConfigSchema: z.ZodType<
   backendUrl: z.string().default(DEFAULT_BACKEND_URL),
   useLiveBackendSync: z.boolean().default(false),
   activeRole: UserRoleSchema.default('qa_lead'),
-  language: AppLanguageSchema.default('en'),
+  language: AppLanguageSchema.default('vi'),
   scaleMmWidth: z.number().finite().positive().default(120),
 });
 

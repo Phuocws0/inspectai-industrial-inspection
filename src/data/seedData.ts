@@ -1000,6 +1000,6 @@ export const DEFAULT_AI_CONFIG: AiEngineConfig = {
   backendUrl: DEFAULT_BACKEND_URL,
   useLiveBackendSync: false,
   activeRole: 'qa_lead',
-  language: 'en',
+  language: 'vi',
   scaleMmWidth: 120,
 };

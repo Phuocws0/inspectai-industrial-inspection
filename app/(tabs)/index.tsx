@@ -100,7 +100,10 @@ function getLiveShiftLabel(lang: AppLanguage): string {
   return lang === 'vi' ? 'Ca Đêm · 22:00–06:00' : 'Night Shift · 22:00–06:00';
 }
 
-function formatAiEngineLabel(provider: AiProviderMode, modelName: string): string {
+function formatAiEngineLabel(provider: AiProviderMode, modelName: string, lang: AppLanguage): string {
+  if (lang === 'vi') {
+    return provider === 'edge_local' ? 'Chế độ mô phỏng mẫu' : 'Phân tích hình ảnh tự động';
+  }
   switch (provider) {
     case 'edge_local':
       return 'Demo CV (Simulated)';
@@ -743,8 +746,10 @@ export default function DashboardScreen(): React.JSX.Element {
 
   const aiEngineLabel =
     backendConnected
-      ? 'YOLO11 WBF3 · PatchCore'
-      : formatAiEngineLabel(aiConfig.provider, aiConfig.modelName);
+      ? lang === 'vi'
+        ? 'Kiểm định quang học sẵn sàng'
+        : 'Optical Inspection Ready'
+      : formatAiEngineLabel(aiConfig.provider, aiConfig.modelName, lang);
 
   return (
     <AppShell
@@ -837,7 +842,7 @@ export default function DashboardScreen(): React.JSX.Element {
           <Badge
             variant="secondary"
             icon={<Cpu size={12} color={colors.foreground} />}
-            label={`AI: ${aiEngineLabel}`}
+            label={lang === 'vi' ? aiEngineLabel : `AI: ${aiEngineLabel}`}
           />
         </Pressable>
 
@@ -988,7 +993,7 @@ export default function DashboardScreen(): React.JSX.Element {
             <CardTitle>{t('dashboard.pareto')}</CardTitle>
             <CardDescription>
               {lang === 'vi'
-                ? 'Nhóm lỗi phát hiện nhiều nhất & tỷ lệ đồng thuận HITL'
+                ? 'Nhóm lỗi phát hiện nhiều nhất & tỷ lệ đồng thuận kiểm định'
                 : 'Top recurring defect classes by active count'}
             </CardDescription>
           </CardHeader>

@@ -17,6 +17,7 @@ import Svg, {
   Text as SvgText,
 } from 'react-native-svg';
 import { cn } from '../../lib/cn';
+import { useI18n } from '../../i18n/I18nProvider';
 import { useTheme } from '../../theme/ThemeProvider';
 import {
   getStatusColors,
@@ -61,18 +62,36 @@ function computeNiceMax(rawMax: number): number {
   return 10 * magnitude;
 }
 
+const VI_DAY_LABELS: Record<string, string> = {
+  Mon: 'T2',
+  Tue: 'T3',
+  Wed: 'T4',
+  Thu: 'T5',
+  Fri: 'T6',
+  Sat: 'T7',
+  Sun: 'CN',
+  Today: 'Hôm nay',
+};
+
+function localizeDayLabel(label: string, vi: boolean): string {
+  return vi ? VI_DAY_LABELS[label] ?? label : label;
+}
+
 function InspectionTrendChartBase({
   data,
   mode = 'stacked',
   height = 210,
   showLegend = true,
   showReview,
-  emptyMessage = 'No inspection telemetry recorded yet.',
+  emptyMessage,
   onSelectDay,
   style,
   className,
 }: InspectionTrendChartProps): React.JSX.Element {
   const { colors, shadows } = useTheme();
+  const { lang } = useI18n();
+  const vi = lang === 'vi';
+  const resolvedEmpty = emptyMessage ?? (vi ? 'Chưa có dữ liệu thống kê kiểm định.' : 'No inspection telemetry recorded yet.');
   const [chartWidth, setChartWidth] = useState(340);
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
 
@@ -106,7 +125,7 @@ function InspectionTrendChartBase({
     return (
       <View className={cn(className)} style={[styles.emptyBox, { borderColor: colors.border }, style]}>
         <Text style={[TYPOGRAPHY.bodySm, { color: colors.mutedForeground }]}>
-          {emptyMessage}
+          {resolvedEmpty}
         </Text>
       </View>
     );
@@ -143,7 +162,7 @@ function InspectionTrendChartBase({
                 style={[styles.legendDot, { backgroundColor: colors.chart.pass }]}
               />
               <Text style={[TYPOGRAPHY.caption, { color: colors.mutedForeground }]}>
-                Pass
+                {vi ? 'Đạt' : 'Pass'}
               </Text>
             </View>
             {hasReviewData ? (
@@ -157,7 +176,7 @@ function InspectionTrendChartBase({
                 <Text
                   style={[TYPOGRAPHY.caption, { color: colors.mutedForeground }]}
                 >
-                  Review
+                  {vi ? 'Cần duyệt' : 'Review'}
                 </Text>
               </View>
             ) : null}
@@ -166,7 +185,7 @@ function InspectionTrendChartBase({
                 style={[styles.legendDot, { backgroundColor: colors.chart.fail }]}
               />
               <Text style={[TYPOGRAPHY.caption, { color: colors.mutedForeground }]}>
-                Fail
+                {vi ? 'Không đạt' : 'Fail'}
               </Text>
             </View>
           </View>
@@ -191,7 +210,7 @@ function InspectionTrendChartBase({
                 { color: colors.foreground, fontWeight: '600' },
               ]}
             >
-              {selectedPoint.label}
+              {localizeDayLabel(selectedPoint.label, vi)}
             </Text>
             <Text
               style={[
@@ -242,7 +261,7 @@ function InspectionTrendChartBase({
           </View>
         ) : (
           <Text style={[TYPOGRAPHY.micro, { color: colors.subtleForeground }]}>
-            Tap a day for breakdown
+            {vi ? 'Chạm vào từng ngày để xem chi tiết' : 'Tap a day for breakdown'}
           </Text>
         )}
       </View>
@@ -350,7 +369,7 @@ function InspectionTrendChartBase({
                     fill={isSelected ? colors.foreground : colors.chart.axis}
                     textAnchor="middle"
                   >
-                    {point.label}
+                    {localizeDayLabel(point.label, vi)}
                   </SvgText>
                 </G>
               );
@@ -427,7 +446,7 @@ function InspectionTrendChartBase({
                   fill={isSelected ? colors.foreground : colors.chart.axis}
                   textAnchor="middle"
                 >
-                  {point.label}
+                  {localizeDayLabel(point.label, vi)}
                 </SvgText>
               </G>
             );
@@ -496,12 +515,15 @@ export interface DefectParetoChartProps {
 function DefectParetoChartBase({
   data,
   maxItems = 6,
-  emptyMessage = 'No defects recorded in the selected window.',
+  emptyMessage,
   onSelectItem,
   style,
   className,
 }: DefectParetoChartProps): React.JSX.Element {
   const { colors } = useTheme();
+  const { lang } = useI18n();
+  const vi = lang === 'vi';
+  const resolvedEmpty = emptyMessage ?? (vi ? 'Chưa ghi nhận lỗi nào trong giai đoạn đã chọn.' : 'No defects recorded in the selected window.');
   const [barWidth, setBarWidth] = useState(260);
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
 
@@ -526,7 +548,7 @@ function DefectParetoChartBase({
     return (
       <View className={cn(className)} style={[styles.emptyBox, { borderColor: colors.border }, style]}>
         <Text style={[TYPOGRAPHY.bodySm, { color: colors.mutedForeground }]}>
-          {emptyMessage}
+          {resolvedEmpty}
         </Text>
       </View>
     );

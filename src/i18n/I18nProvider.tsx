@@ -78,11 +78,27 @@ export interface I18nProviderProps {
   initialLang?: AppLanguage;
 }
 
+function readStoredLanguageSync(): AppLanguage | null {
+  if (Platform.OS === 'web' && typeof window !== 'undefined') {
+    try {
+      const value = window.localStorage?.getItem(LANG_STORAGE_KEY);
+      if (isValidLang(value)) {
+        return value;
+      }
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
 export function I18nProvider({
   children,
-  initialLang = 'en',
+  initialLang = 'vi',
 }: I18nProviderProps): React.JSX.Element {
-  const [lang, setLangState] = useState<AppLanguage>(initialLang);
+  const [lang, setLangState] = useState<AppLanguage>(
+    () => readStoredLanguageSync() ?? initialLang
+  );
   const [hydrated, setHydrated] = useState<boolean>(false);
 
   useEffect(() => {
@@ -150,10 +166,10 @@ export function useI18n(): I18nContextValue {
     return ctx;
   }
   return {
-    lang: 'en',
+    lang: 'vi',
     hydrated: false,
     setLang: () => undefined,
     toggleLang: () => undefined,
-    t: (key, vars) => formatTranslation('en', key, vars),
+    t: (key, vars) => formatTranslation('vi', key, vars),
   };
 }

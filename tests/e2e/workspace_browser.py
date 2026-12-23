@@ -40,6 +40,8 @@ with sync_playwright() as p:
     browser = p.chromium.launch(headless=True, **({'executable_path': args.chrome} if args.chrome else {}))
     admin_ctx = browser.new_context(viewport={'width': 1440, 'height': 1000})
     phone_ctx = browser.new_context(viewport={'width': 390, 'height': 844})
+    admin_ctx.add_init_script("localStorage.setItem('@inspectai:v2:lang', 'en');")
+    phone_ctx.add_init_script("localStorage.setItem('@inspectai:v2:lang', 'en');")
     admin = admin_ctx.new_page()
     phone = phone_ctx.new_page()
     log_errors(admin); log_errors(phone)
