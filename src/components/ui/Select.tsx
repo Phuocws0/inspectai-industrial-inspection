@@ -14,6 +14,7 @@ import {
 } from 'react-native';
 import { Check, ChevronDown, Search, X } from 'lucide-react-native';
 import { cn } from '../../lib/cn';
+import { useI18n } from '../../i18n/I18nProvider';
 import { useTheme } from '../../theme/ThemeProvider';
 import { RADIUS, TYPOGRAPHY } from '../../theme/tokens';
 
@@ -46,13 +47,13 @@ export interface SelectProps<T extends string = string> {
 
 export function Select<T extends string = string>({
   label,
-  placeholder = 'Select an option...',
+  placeholder,
   modalTitle,
   value,
   onValueChange,
   options,
   searchable,
-  searchPlaceholder = 'Filter options...',
+  searchPlaceholder,
   helperText,
   error,
   disabled = false,
@@ -62,6 +63,9 @@ export function Select<T extends string = string>({
   testID,
 }: SelectProps<T>): React.JSX.Element {
   const { colors, shadows } = useTheme();
+  const { lang } = useI18n();
+  const resolvedPlaceholder = placeholder ?? (lang === 'vi' ? 'Chọn một mục…' : 'Select an option...');
+  const resolvedSearchPlaceholder = searchPlaceholder ?? (lang === 'vi' ? 'Lọc tùy chọn…' : 'Filter options...');
   const [open, setOpen] = useState(false);
   const [hovered, setHovered] = useState(false);
   const [query, setQuery] = useState('');
@@ -147,7 +151,7 @@ export function Select<T extends string = string>({
               },
             ]}
           >
-            {selectedOption ? selectedOption.label : placeholder}
+            {selectedOption ? selectedOption.label : resolvedPlaceholder}
           </Text>
         </View>
         <ChevronDown size={15} color={colors.mutedForeground} />
@@ -203,7 +207,7 @@ export function Select<T extends string = string>({
               ]}
             >
               <Text style={[TYPOGRAPHY.h4, { color: colors.foreground }]}>
-                {modalTitle ?? label ?? 'Select Option'}
+                {modalTitle ?? label ?? (lang === 'vi' ? 'Chọn tùy chọn' : 'Select Option')}
               </Text>
               <Pressable
                 accessibilityRole="button"
@@ -232,7 +236,7 @@ export function Select<T extends string = string>({
                 <TextInput
                   value={query}
                   onChangeText={setQuery}
-                  placeholder={searchPlaceholder}
+                  placeholder={resolvedSearchPlaceholder}
                   placeholderTextColor={colors.subtleForeground}
                   autoFocus={Platform.OS === 'web'}
                   style={[
@@ -260,7 +264,7 @@ export function Select<T extends string = string>({
                   <Text
                     style={[TYPOGRAPHY.bodySm, { color: colors.mutedForeground }]}
                   >
-                    No matching options found.
+                    {lang === 'vi' ? 'Không tìm thấy tùy chọn phù hợp.' : 'No matching options found.'}
                   </Text>
                 </View>
               ) : (

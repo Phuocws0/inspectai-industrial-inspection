@@ -1,3 +1,4 @@
+import { DEFAULT_BACKEND_URL } from '../lib/backendUrl';
 import type {
   AiEngineConfig,
   AuditLogEntry,
@@ -996,7 +997,7 @@ export const DEFAULT_AI_CONFIG: AiEngineConfig = {
   selectedPlantId: 'all',
   inspectorName: 'Eng. Minh Nguyen',
   unitSystem: 'mm',
-  backendUrl: 'http://127.0.0.1:8000',
+  backendUrl: DEFAULT_BACKEND_URL,
   useLiveBackendSync: false,
   activeRole: 'qa_lead',
   language: 'en',

@@ -1,6 +1,10 @@
+import { SessionProvider, useSession } from '@/store/SessionContext';
+import { WorkspaceProvider, useWorkspace } from '@/store/WorkspaceContext';
+import { SessionGate } from '@/components/SessionGate';
+import { Button } from '@/components/ui';
 import '../global.css';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Platform, StyleSheet, View } from 'react-native';
+import { Platform, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { Stack, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import {
@@ -59,6 +63,8 @@ export function openCommandPalette(): void {
 
 function RootNavigator(): React.JSX.Element {
   const router = useRouter();
+  const session = useSession()!;
+  const workspace = useWorkspace();
   const { isDark, colors, toggleTheme } = useTheme();
   const { lang, setLang, t } = useI18n();
   const {
@@ -75,6 +81,8 @@ function RootNavigator(): React.JSX.Element {
   } = useInspectionStore();
   const analytics = useInspectionAnalytics();
   const insets = useSafeAreaInsets();
+  const { width: screenWidth } = useWindowDimensions();
+  const narrowTopBar = screenWidth < 380;
   const [cmdOpen, setCmdOpen] = useState(false);
 
   const topOffset = Platform.OS === 'web' ? 18 : Math.max(insets.top + 10, 18);
@@ -389,6 +397,11 @@ function RootNavigator(): React.JSX.Element {
     <View style={[styles.root, { backgroundColor: colors.background }]}>
       <StatusBar style={isDark ? 'light' : 'dark'} />
 
+      <View style={{ paddingHorizontal: narrowTopBar ? 10 : 16, paddingTop: Platform.OS === 'web' ? 8 : insets.top + 4, paddingBottom: 8, flexDirection: 'row', gap: narrowTopBar ? 6 : 8, alignItems: 'center', borderBottomWidth: 1, borderColor: colors.border }}>
+        <Button testID="open-workspace" size="sm" variant="outline" onPress={() => router.push('/workspace')}>{narrowTopBar ? (lang === 'vi' ? 'Nhiệm vụ' : 'Workspace') : (lang === 'vi' ? 'Nhiệm vụ & quản lý' : 'Tasks & management')}{workspace.snapshot?.notifications.some((n) => !n.readAt) ? ' •' : ''}</Button>
+        <Text numberOfLines={1} style={{ color: colors.mutedForeground, flex: 1, minWidth: 0, fontSize: narrowTopBar ? 12 : 14 }}>{session.user?.name}</Text>
+        <Button size="sm" variant="ghost" style={{ flexShrink: 0 }} onPress={() => void session.logout().catch(() => {})}>{lang === 'vi' ? 'Đăng xuất' : 'Sign out'}</Button>
+      </View>
       <Stack
         screenOptions={{
           headerShown: false,
@@ -397,6 +410,10 @@ function RootNavigator(): React.JSX.Element {
         }}
       >
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+        <Stack.Screen name="enterprise" options={{ headerShown: false }} />
+        <Stack.Screen name="workspace" options={{ headerShown: false }} />
+        <Stack.Screen name="product" options={{ headerShown: false }} />
+        <Stack.Screen name="trained-inspection" options={{ headerShown: false }} />
         <Stack.Screen name="inspection/[id]" options={{ headerShown: false }} />
         <Stack.Screen name="asset/[id]" options={{ headerShown: false }} />
       </Stack>
@@ -421,15 +438,22 @@ function RootNavigator(): React.JSX.Element {
   );
 }
 
+function AuthenticatedWorkspace() {
+  const session = useSession()!;
+  return <InspectionProvider key={`${session.base}:${session.user?.id}`}><WorkspaceProvider><RootNavigator /></WorkspaceProvider></InspectionProvider>;
+}
+
 export default function RootLayout(): React.JSX.Element {
   return (
     <ErrorBoundary>
       <SafeAreaProvider>
         <ThemeProvider initialMode="light">
           <I18nProvider initialLang="en">
-            <InspectionProvider>
-              <RootNavigator />
-            </InspectionProvider>
+            <SessionProvider>
+              <SessionGate>
+                <AuthenticatedWorkspace />
+              </SessionGate>
+            </SessionProvider>
           </I18nProvider>
         </ThemeProvider>
       </SafeAreaProvider>

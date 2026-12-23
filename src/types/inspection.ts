@@ -17,14 +17,20 @@ export type AiProviderMode =
   | 'gemini_vision'
   | 'openai_vision';
 
-export type DefectCategory =
-  | 'surface_crack'
-  | 'weld_porosity'
-  | 'solder_bridge'
-  | 'corrosion'
-  | 'misalignment'
-  | 'coating_void'
-  | 'dimensional_burr';
+export const LEGACY_DEFECT_CATEGORIES = [
+  'surface_crack', 'weld_porosity', 'solder_bridge', 'corrosion',
+  'misalignment', 'coating_void', 'dimensional_burr',
+] as const;
+
+export const TRAINED_DEFECT_CATEGORIES = [
+  'surface_inclusion', 'surface_patch', 'surface_pitting', 'rolled_in_scale', 'surface_scratch',
+  'missing_component', 'extra_component', 'wrong_component', 'incorrect_assembly',
+  'structural_damage', 'connector_damage', 'surface_contamination',
+] as const;
+
+export const DEFECT_CATEGORIES = [...LEGACY_DEFECT_CATEGORIES, ...TRAINED_DEFECT_CATEGORIES] as const;
+export type DefectCategory = typeof DEFECT_CATEGORIES[number];
+export type TrainedInspectionMode = 'surface' | 'structure' | 'assembly' | 'electrical';
 
 export type PlantStatus = 'operational' | 'attention' | 'maintenance';
 
@@ -48,6 +54,27 @@ export type UserRole = 'qc_inspector' | 'qa_lead' | 'plant_manager';
 export type AppLanguage = 'en' | 'vi';
 
 export type AuditAction =
+  | 'site_created'
+  | 'site_updated'
+  | 'checklist_published'
+  | 'schedule_created'
+  | 'schedule_updated'
+  | 'schedule_failed'
+  | 'session_revoked'
+
+  | 'workspace_initialized'
+  | 'password_changed'
+  | 'user_created'
+  | 'user_updated'
+  | 'asset_created'
+  | 'asset_updated'
+  | 'asset_deleted'
+  | 'task_created'
+  | 'task_start'
+  | 'task_cancel'
+  | 'task_approve'
+  | 'task_request_changes'
+
   | 'inspection_created'
   | 'defect_confirmed'
   | 'defect_rejected'
@@ -69,6 +96,8 @@ export type AqlLevel = '0.65' | '1.0' | '2.5';
 export type BatchLotDecision = 'ACCEPT' | 'REJECT';
 
 export interface AuditLogEntry {
+  plantId?: string | null;
+  requestId?: string;
   id: string;
   timestamp: string;
   actorName: string;
@@ -163,6 +192,11 @@ export interface DetectedDefect {
   reviewState: DefectReviewState;
   inspectorNote?: string;
   isManual?: boolean;
+  source?: 'trained_model' | 'template_rule' | 'manual';
+  evidenceId?: string;
+  localized?: boolean;
+  corrected?: boolean;
+  original?: { category: DefectCategory; bbox: BoundingBox | null; confidence: number | null };
 }
 
 export interface ChecklistItem {
@@ -176,6 +210,11 @@ export interface ChecklistItem {
 }
 
 export interface ChecklistTemplate {
+  code?: string;
+  version?: number;
+  revision?: number;
+  active?: boolean;
+  plantId?: string | null;
   id: string;
   name: string;
   standard: string;
@@ -185,6 +224,8 @@ export interface ChecklistTemplate {
 }
 
 export interface PlantSite {
+  active?: boolean;
+  revision?: number;
   id: string;
   name: string;
   code: string;
@@ -194,6 +235,9 @@ export interface PlantSite {
 }
 
 export interface IndustrialAsset {
+  active?: boolean;
+  revision?: number;
+  imageUri?: string;
   id: string;
   code: string;
   name: string;
@@ -224,7 +268,43 @@ export interface SpecimenSample {
   expectedDefects: Omit<DetectedDefect, 'id' | 'reviewState'>[];
 }
 
+export interface ImageQuality {
+  sharpness: number;
+  brightness: number;
+  clippedHighlights: number;
+  warnings: string[];
+}
+
+export interface InspectionEvidence {
+  id: string;
+  angle: string;
+  imageUri: string;
+  width: number;
+  height: number;
+  modelVersion: string;
+  confidenceThreshold: number;
+  inferenceMs: number;
+  surfaceProfile: 'steel' | 'expanded';
+  sampleName?: string;
+  quality?: ImageQuality;
+  qualityNote?: string;
+}
+
 export interface InspectionRecord {
+  evidenceVersion?: 2;
+  evidence?: InspectionEvidence[];
+  serverSeq?: number;
+  evidenceOmitted?: boolean;
+  checklistVersion?: number;
+  assemblyTemplate?: unknown;
+  ownerId?: string;
+  taskId?: string;
+  taskRevision?: number;
+  serverRevision?: number;
+  approvalStatus?: string;
+  reviewedBy?: string;
+  reviewedAt?: string;
+  reviewNote?: string;
   id: string;
   code: string;
   assetId: string;
@@ -262,6 +342,7 @@ export interface InspectionRecord {
   scaleMmWidth?: number;
   /** Optional v2.0 lot identifier when linked to a Batch AQL run */
   batchLotCode?: string;
+  inspectionMode?: TrainedInspectionMode;
 }
 
 export interface SyncQueueItem {

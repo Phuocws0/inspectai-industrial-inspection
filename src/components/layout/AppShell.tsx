@@ -318,9 +318,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     flexWrap: 'wrap',
     gap: 8,
-    flexShrink: 0,
+    flexShrink: 1,
+    minWidth: 0,
+    maxWidth: '100%',
   },
   actionsRowCompact: {
+    width: '100%',
     justifyContent: 'flex-start',
   },
   headerBottom: {

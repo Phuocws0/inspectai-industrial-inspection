@@ -12,6 +12,7 @@ export default tseslint.config(
       'coverage/**',
       'backend/data/**',
       'backend/fastapi_yolo/**',
+      '.github/modernize/.runtime/**',
       'babel.config.js',
       'metro.config.js',
       'tailwind.config.js',

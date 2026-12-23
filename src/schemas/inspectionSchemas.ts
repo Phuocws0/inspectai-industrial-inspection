@@ -7,6 +7,8 @@
  */
 
 import { z } from 'zod';
+import { DEFAULT_BACKEND_URL } from '../lib/backendUrl';
+import { DEFECT_CATEGORIES } from '../types/inspection';
 import type {
   AiEngineConfig,
   AuditLogEntry,
@@ -100,15 +102,7 @@ export const AiProviderModeSchema = z.enum([
   'openai_vision',
 ]);
 
-export const DefectCategorySchema = z.enum([
-  'surface_crack',
-  'weld_porosity',
-  'solder_bridge',
-  'corrosion',
-  'misalignment',
-  'coating_void',
-  'dimensional_burr',
-]);
+export const DefectCategorySchema = z.enum(DEFECT_CATEGORIES);
 
 export const AssetStatusSchema = z.enum(['healthy', 'warning', 'critical']);
 
@@ -143,6 +137,8 @@ export const UserRoleSchema = z.enum([
 export const AppLanguageSchema = z.enum(['en', 'vi']);
 
 export const AuditActionSchema = z.enum([
+  'site_created', 'site_updated', 'checklist_published', 'schedule_created', 'schedule_updated', 'schedule_failed', 'session_revoked',
+  'workspace_initialized', 'password_changed', 'user_created', 'user_updated', 'asset_created', 'asset_updated', 'asset_deleted', 'task_created', 'task_start', 'task_cancel', 'task_approve', 'task_request_changes',
   'inspection_created',
   'defect_confirmed',
   'defect_rejected',
@@ -201,6 +197,11 @@ export const DetectedDefectSchema: z.ZodType<DetectedDefect> = z.object({
   reviewState: DefectReviewStateSchema,
   inspectorNote: z.string().optional(),
   isManual: z.boolean().optional(),
+  source: z.enum(['trained_model', 'template_rule', 'manual']).optional(),
+  evidenceId: z.string().optional(),
+  localized: z.boolean().optional(),
+  corrected: z.boolean().optional(),
+  original: z.object({ category: DefectCategorySchema, bbox: BoundingBoxSchema.nullable(), confidence: z.number().min(0).max(1).nullable() }).optional(),
 });
 
 export const ChecklistItemSchema: z.ZodType<ChecklistItem> = z.object({
@@ -226,6 +227,20 @@ export const CapaReportSchema: z.ZodType<CapaReport> = z.object({
 });
 
 export const InspectionRecordSchema: z.ZodType<InspectionRecord> = z.object({
+  evidenceVersion: z.literal(2).optional(),
+  evidence: z.array(z.object({
+    id: z.string().min(1), angle: z.string().min(1), imageUri: z.string(),
+    width: z.number().int().positive(), height: z.number().int().positive(),
+    modelVersion: z.string(), confidenceThreshold: z.number().min(0).max(1), inferenceMs: z.number().nonnegative(),
+    surfaceProfile: z.enum(['steel', 'expanded']), sampleName: z.string().optional(),
+    quality: z.object({ sharpness: z.number(), brightness: z.number(), clippedHighlights: z.number(), warnings: z.array(z.string()) }).optional(),
+    qualityNote: z.string().optional(),
+  })).min(1).max(4).optional(),
+  serverSeq: z.number().int().optional(), evidenceOmitted: z.boolean().optional(), checklistVersion: z.number().int().optional(),
+  assemblyTemplate: z.unknown().optional(),
+  ownerId: z.string().optional(), taskId: z.string().optional(), taskRevision: z.number().int().optional(),
+  serverRevision: z.number().int().optional(), approvalStatus: z.string().optional(),
+  reviewedBy: z.string().optional(), reviewedAt: z.string().optional(), reviewNote: z.string().optional(),
   id: z.string().min(1),
   code: z.string().min(1),
   assetId: z.string().min(1),
@@ -258,9 +273,11 @@ export const InspectionRecordSchema: z.ZodType<InspectionRecord> = z.object({
   capaReport: CapaReportSchema.optional(),
   scaleMmWidth: z.number().finite().positive().optional(),
   batchLotCode: z.string().optional(),
+  inspectionMode: z.enum(['surface', 'structure', 'assembly', 'electrical']).optional(),
 });
 
 export const IndustrialAssetSchema: z.ZodType<IndustrialAsset> = z.object({
+  active: z.boolean().optional(), revision: z.number().int().optional(), imageUri: z.string().optional(),
   id: z.string().min(1),
   code: z.string().min(1),
   name: z.string().min(1),
@@ -289,6 +306,7 @@ export const SyncQueueItemSchema: z.ZodType<SyncQueueItem> = z.object({
 });
 
 export const AuditLogEntrySchema: z.ZodType<AuditLogEntry> = z.object({
+  plantId: z.string().nullable().optional(), requestId: z.string().optional(),
   id: z.string().min(1),
   timestamp: z.string().min(1),
   actorName: z.string().min(1),
@@ -359,7 +377,7 @@ export const AiEngineConfigSchema: z.ZodType<
   selectedPlantId: z.string().catch('all'),
   inspectorName: z.string().min(1).catch('Eng. Minh Nguyen'),
   unitSystem: UnitSystemSchema.catch('mm'),
-  backendUrl: z.string().default('http://127.0.0.1:8000'),
+  backendUrl: z.string().default(DEFAULT_BACKEND_URL),
   useLiveBackendSync: z.boolean().default(false),
   activeRole: UserRoleSchema.default('qa_lead'),
   language: AppLanguageSchema.default('en'),

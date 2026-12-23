@@ -1,3 +1,4 @@
+import { authenticatedFetch } from './workspaceApi';
 /**
  * InspectAI Active Learning Dataset Exporter (v2.0)
  *
@@ -7,6 +8,7 @@
  */
 
 import { Platform, Share } from 'react-native';
+import { DEFECT_CATEGORIES } from '../types/inspection';
 import type {
   AiEngineConfig,
   BoundingBox,
@@ -17,25 +19,9 @@ import type {
 
 export type ActiveLearningFormat = 'yolo' | 'coco';
 
-export const ACTIVE_LEARNING_CLASSES: readonly DefectCategory[] = [
-  'surface_crack',
-  'weld_porosity',
-  'solder_bridge',
-  'corrosion',
-  'misalignment',
-  'coating_void',
-  'dimensional_burr',
-] as const;
+export const ACTIVE_LEARNING_CLASSES: readonly DefectCategory[] = DEFECT_CATEGORIES;
 
-const CLASS_INDEX_MAP: Record<DefectCategory, number> = {
-  surface_crack: 0,
-  weld_porosity: 1,
-  solder_bridge: 2,
-  corrosion: 3,
-  misalignment: 4,
-  coating_void: 5,
-  dimensional_burr: 6,
-};
+const CLASS_INDEX_MAP = Object.fromEntries(DEFECT_CATEGORIES.map((category, index) => [category, index])) as Record<DefectCategory, number>;
 
 export interface DatasetBuildOptions {
   /** Include pending unreviewed detections in addition to confirmed ones (default false — strict HITL ground truth) */
@@ -166,15 +152,7 @@ function sanitizeCodeForFilename(code: string): string {
 }
 
 function initClassCounts(): Record<DefectCategory, number> {
-  return {
-    surface_crack: 0,
-    weld_porosity: 0,
-    solder_bridge: 0,
-    corrosion: 0,
-    misalignment: 0,
-    coating_void: 0,
-    dimensional_burr: 0,
-  };
+  return Object.fromEntries(DEFECT_CATEGORIES.map((category) => [category, 0])) as Record<DefectCategory, number>;
 }
 
 function filterEligibleDefects(
@@ -186,6 +164,8 @@ function filterEligibleDefects(
   let pendingCount = 0;
 
   for (const defect of defects) {
+    // Image-level template violations are not object localization annotations.
+    if (defect.source === 'template_rule') continue;
     if (defect.reviewState === 'rejected') {
       rejectedCount += 1;
       continue;
@@ -236,6 +216,7 @@ export function buildYoloDatasetBundle(
   let skippedPending = 0;
 
   for (const record of inspections) {
+    if (record.evidenceVersion === 2) continue; // Use the QA-approved evidence exporter.
     const { eligible, rejectedCount, pendingCount } = filterEligibleDefects(
       record.defects ?? [],
       includePending
@@ -320,6 +301,7 @@ export function buildCocoDatasetObject(
   let skippedPending = 0;
 
   for (const record of inspections) {
+    if (record.evidenceVersion === 2) continue; // Use the QA-approved evidence exporter.
     const { eligible, rejectedCount, pendingCount } = filterEligibleDefects(
       record.defects ?? [],
       includePending
@@ -425,7 +407,7 @@ async function tryBackendDatasetExport(
   const timer = setTimeout(() => controller.abort(), 5000);
 
   try {
-    const res = await fetch(`${base}/api/v1/datasets/export`, {
+    const res = await authenticatedFetch(`${base}/api/v1/datasets/export`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify({ format, inspections }),

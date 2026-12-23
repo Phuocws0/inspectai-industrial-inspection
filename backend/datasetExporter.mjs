@@ -5,7 +5,14 @@
  * ALWAYS excluding `reviewState === 'rejected'` false positives!).
  */
 
-import { DEFECT_CATEGORIES, parseImageMetadata } from './cvAnalyzer.mjs';
+import { DEFECT_CATEGORIES as LEGACY_DEFECT_CATEGORIES, parseImageMetadata } from './cvAnalyzer.mjs';
+
+export const DEFECT_CATEGORIES = [
+  ...LEGACY_DEFECT_CATEGORIES,
+  'surface_inclusion', 'surface_patch', 'surface_pitting', 'rolled_in_scale', 'surface_scratch',
+  'missing_component', 'extra_component', 'wrong_component', 'incorrect_assembly',
+  'structural_damage', 'connector_damage', 'surface_contamination',
+];
 
 function clamp01(value) {
   if (!Number.isFinite(value)) return 0;
@@ -55,6 +62,7 @@ function collectGroundTruthSamples(inspections = [], { includePending = false } 
     const validDefects = [];
     for (const defect of rawDefects) {
       if (!defect || typeof defect !== 'object') continue;
+      if (defect.source === 'template_rule') continue;
       totalDefectsScanned += 1;
 
       const state = defect.reviewState;

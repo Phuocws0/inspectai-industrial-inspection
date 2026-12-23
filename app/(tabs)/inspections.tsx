@@ -214,6 +214,8 @@ function getAuditActionVariant(action: AuditAction): BadgeVariant {
       return 'destructive';
     case 'role_switched':
       return 'secondary';
+    default:
+      return 'info';
   }
 }
 

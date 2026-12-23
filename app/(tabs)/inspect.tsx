@@ -118,7 +118,7 @@ function detectCurrentShift(): InspectorShift {
 function providerDisplayName(provider: AiProviderMode): string {
   switch (provider) {
     case 'edge_local':
-      return 'Edge YOLOv11-Ind';
+      return 'Demo CV (Simulated)';
     case 'custom_yolo':
       return 'Custom YOLO API';
     case 'gemini_vision':
@@ -146,7 +146,7 @@ function generateNextInspectionCode(records: InspectionRecord[], offset = 0): st
 function buildInitialChecklistItems(items: ChecklistItem[]): ChecklistItem[] {
   return items.map((item) => ({
     ...item,
-    passed: true,
+    passed: undefined,
   }));
 }
 
@@ -498,7 +498,7 @@ export default function InspectStudioScreen(): React.JSX.Element {
   );
 
   const hasRequiredChecklistFail = useMemo(
-    () => checklistResults.some((item) => item.required && item.passed === false),
+    () => checklistResults.some((item) => item.required && item.passed !== true),
     [checklistResults]
   );
 
@@ -702,16 +702,6 @@ export default function InspectStudioScreen(): React.JSX.Element {
       const liveOutcome = deriveInspectionOutcome(currentlyVisible);
       setDisposition(liveOutcome.disposition);
 
-      setChecklistResults((prev) =>
-        prev.map((item, idx) => ({
-          ...item,
-          passed:
-            currentlyVisible.length === 0
-              ? true
-              : idx >= Math.min(currentlyVisible.length, 2),
-        }))
-      );
-
       showToast(
         'AI Vision Inference Complete',
         currentlyVisible.length > 0
@@ -817,13 +807,18 @@ export default function InspectStudioScreen(): React.JSX.Element {
     }
   }, [activeChecklist]);
 
-  const handleSaveInspection = useCallback(() => {
+  const handleSaveInspection = useCallback(async () => {
     if (!selectedAsset || !activeChecklist) {
       showToast(
         'Missing inspection context',
         'Select both an Industrial Asset and SOP Checklist before saving.',
         'warning'
       );
+      return;
+    }
+
+    if ((!aiOutput && !defects.some((item) => item.isManual)) || !signatureDataUri || checklistResults.some((item) => item.required && item.passed === undefined) || visibleDefects.some((item) => item.reviewState === 'pending')) {
+      showToast('Complete inspection sign-off', 'Run a scan or record manual findings, review all findings, complete the required checklist and sign before issuing a report.', 'warning');
       return;
     }
 
@@ -869,23 +864,31 @@ export default function InspectStudioScreen(): React.JSX.Element {
         summaryNote.trim() ||
         aiOutput?.qualitySummary ||
         `Visual QA inspection completed for ${selectedAsset.code} under ${activeChecklist.standard}.`,
-      synced: !aiConfig.offlineMode,
-      syncedAt: aiConfig.offlineMode ? undefined : nowIso,
+      synced: !aiConfig.offlineMode && !aiConfig.useLiveBackendSync,
+      syncedAt: aiConfig.offlineMode || aiConfig.useLiveBackendSync ? undefined : nowIso,
       signatureDataUri,
       signedByRole: aiConfig.activeRole,
       scaleMmWidth,
     };
 
-    const persisted = addInspection(record);
-    setSavedRecord(persisted);
+    try {
+      const persisted = await addInspection(record);
+      setSavedRecord(persisted);
 
-    showToast(
-      `Signed ${persisted.code}`,
-      aiConfig.offlineMode
-        ? 'Stored locally & queued in Offline Sync Center.'
-        : 'Inspection certificate saved and synced to QA registry.',
-      'success'
-    );
+      showToast(
+        `Signed ${persisted.code}`,
+        !persisted.synced
+          ? 'Stored locally & queued in Offline Sync Center.'
+          : 'Inspection certificate saved and synced to QA registry.',
+        'success'
+      );
+    } catch (error) {
+      showToast(
+        'Save failed',
+        error instanceof Error ? error.message : 'Could not persist inspection offline.',
+        'destructive'
+      );
+    }
   }, [
     selectedAsset,
     activeChecklist,
@@ -1115,7 +1118,7 @@ export default function InspectStudioScreen(): React.JSX.Element {
     showToast,
   ]);
 
-  const handleCommitBatchNcrs = useCallback(() => {
+  const handleCommitBatchNcrs = useCallback(async () => {
     if (!batchSummary || !selectedAsset || !activeChecklist || batchCommitted) {
       return;
     }
@@ -1125,49 +1128,59 @@ export default function InspectStudioScreen(): React.JSX.Element {
     );
     const nowIso = new Date().toISOString();
 
-    failedItems.forEach((item, index) => {
-      const code = generateNextInspectionCode(inspections, index);
-      const record: InspectionRecord = {
-        id: `insp-batch-${Date.now().toString(36)}-${index}`,
-        code,
-        assetId: selectedAsset.id,
-        assetName: selectedAsset.name,
-        assetCode: selectedAsset.code,
-        plantId: selectedAsset.plantId,
-        plantName: selectedPlant?.name ?? 'Industrial Facility',
-        lineName: selectedAsset.lineName,
-        checklistId: activeChecklist.id,
-        checklistName: activeChecklist.name,
-        inspectorName: aiConfig.inspectorName.trim() || 'Eng. Minh Nguyen',
-        shift,
-        createdAt: nowIso,
-        status: item.status,
-        disposition:
-          item.maxSeverity === 'critical'
-            ? 'quarantine_ncr'
-            : 'rework_required',
-        ncrStatus: 'open',
-        imageUri: item.imageUri,
-        aiModelVersion:
-          aiConfig.modelName.trim() || 'InspectNet-YOLOv8s-Edge-v2.4',
-        aiProvider: aiConfig.provider,
-        inferenceMs: item.inferenceMs,
-        confidenceThreshold,
-        overallConfidence: item.overallConfidence,
-        defects: item.defects,
-        checklistResults: activeChecklist.items.map((chk, idx) => ({
-          ...chk,
-          passed: idx >= Math.min(item.defectCount, 2),
-        })),
-        summaryNote: `[Batch ${batchSummary.lotCode} · AQL ${batchSummary.aqlLevel}] ${item.fileName} flagged ${item.defectCount} defect(s) (${batchSummary.lotDecision} LOT).`,
-        synced: !aiConfig.offlineMode,
-        syncedAt: aiConfig.offlineMode ? undefined : nowIso,
-        signedByRole: aiConfig.activeRole,
-        scaleMmWidth,
-        batchLotCode: batchSummary.lotCode,
-      };
-      addInspection(record);
-    });
+    try {
+      for (let index = 0; index < failedItems.length; index += 1) {
+        const item = failedItems[index];
+        const code = generateNextInspectionCode(inspections, index);
+        const record: InspectionRecord = {
+          id: `insp-batch-${Date.now().toString(36)}-${index}`,
+          code,
+          assetId: selectedAsset.id,
+          assetName: selectedAsset.name,
+          assetCode: selectedAsset.code,
+          plantId: selectedAsset.plantId,
+          plantName: selectedPlant?.name ?? 'Industrial Facility',
+          lineName: selectedAsset.lineName,
+          checklistId: activeChecklist.id,
+          checklistName: activeChecklist.name,
+          inspectorName: aiConfig.inspectorName.trim() || 'Eng. Minh Nguyen',
+          shift,
+          createdAt: nowIso,
+          status: item.status,
+          disposition:
+            item.maxSeverity === 'critical'
+              ? 'quarantine_ncr'
+              : 'rework_required',
+          ncrStatus: 'open',
+          imageUri: item.imageUri,
+          aiModelVersion:
+            aiConfig.modelName.trim() || 'InspectNet-YOLOv8s-Edge-v2.4',
+          aiProvider: aiConfig.provider,
+          inferenceMs: item.inferenceMs,
+          confidenceThreshold,
+          overallConfidence: item.overallConfidence,
+          defects: item.defects,
+          checklistResults: activeChecklist.items.map((chk, idx) => ({
+            ...chk,
+            passed: idx >= Math.min(item.defectCount, 2),
+          })),
+          summaryNote: `[Batch ${batchSummary.lotCode} · AQL ${batchSummary.aqlLevel}] ${item.fileName} flagged ${item.defectCount} defect(s) (${batchSummary.lotDecision} LOT).`,
+          synced: !aiConfig.offlineMode && !aiConfig.useLiveBackendSync,
+          syncedAt: aiConfig.offlineMode || aiConfig.useLiveBackendSync ? undefined : nowIso,
+          signedByRole: aiConfig.activeRole,
+          scaleMmWidth,
+          batchLotCode: batchSummary.lotCode,
+        };
+        await addInspection(record);
+      }
+    } catch (error) {
+      showToast(
+        'Batch save failed',
+        error instanceof Error ? error.message : 'Could not persist batch records offline.',
+        'destructive'
+      );
+      return;
+    }
 
     addBatchRun(batchSummary);
     setBatchCommitted(true);
@@ -1884,11 +1897,11 @@ export default function InspectStudioScreen(): React.JSX.Element {
 
               <View style={styles.sopSwitchCol}>
                 <Badge
-                  variant={passed ? 'success' : 'destructive'}
+                  variant={item.passed === undefined ? 'secondary' : passed ? 'success' : 'destructive'}
                   size="sm"
                   rounded="md"
                 >
-                  {passed ? 'PASS' : 'FAIL'}
+                  {item.passed === undefined ? 'PENDING' : passed ? 'PASS' : 'FAIL'}
                 </Badge>
                 <Switch
                   checked={passed}
@@ -2618,6 +2631,7 @@ export default function InspectStudioScreen(): React.JSX.Element {
           <Badge variant="secondary" size="sm" dot>
             {providerDisplayName(aiConfig.provider)}
           </Badge>
+          {aiConfig.provider === 'edge_local' ? <Badge variant="warning" size="sm">Simulated</Badge> : null}
           {aiConfig.offlineMode ? (
             <Badge
               variant="warning"
@@ -2632,14 +2646,14 @@ export default function InspectStudioScreen(): React.JSX.Element {
         </View>
       }
       rightActions={
-        <Button
-          variant="outline"
-          size="sm"
-          leftIcon={<RotateCcw size={14} color={colors.foreground} />}
-          onPress={handleResetStudio}
-        >
-          {t('common.reset')}
-        </Button>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+          <Button size="sm" onPress={() => router.push('/trained-inspection')}>
+            {aiConfig.language === 'vi' ? 'Kiểm định AI thực tế' : 'Trained AI inspection'}
+          </Button>
+          <Button variant="outline" size="sm" leftIcon={<RotateCcw size={14} color={colors.foreground} />} onPress={handleResetStudio}>
+            {t('common.reset')}
+          </Button>
+        </View>
       }
       headerBottom={
         <SegmentedTabs<StudioMode>

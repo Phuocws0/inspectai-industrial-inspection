@@ -1,0 +1,64 @@
+# Run after configuring .env.production with separate owner/runtime database URLs.
+# docker compose --env-file .env.production -f compose.production.yaml up -d --build
+name: inspectai-production
+x-api-environment: &api-environment
+  DATABASE_URL: ${RUNTIME_DATABASE_URL:?Configure the runtime role URL}
+  INSPECTAI_AUTO_MIGRATE: "0"
+  INSPECTAI_DB_PATH: /app/data/inspectai_db.json
+  INSPECTAI_WEIGHTS_DIR: /app/weights
+  INSPECTAI_CORS_ORIGINS: https://${INSPECTAI_DOMAIN:?Set your domain}
+services:
+  migrate:
+    build: backend/fastapi_yolo
+    restart: "no"
+    command: ["python", "migrate.py"]
+    environment:
+      DATABASE_URL: ${OWNER_DATABASE_URL:?Configure the migration owner URL}
+  api:
+    build: backend/fastapi_yolo
+    restart: unless-stopped
+    command: ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips=*"]
+    environment: *api-environment
+    volumes:
+      - api_data:/app/data
+      - ./backend/data/weights:/app/weights:ro
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/api/v1/ready"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+  worker:
+    build: backend/fastapi_yolo
+    restart: unless-stopped
+    command: ["python", "worker.py"]
+    environment: *api-environment
+    volumes:
+      - api_data:/app/data
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+  web:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.web
+      args:
+        EXPO_PUBLIC_API_URL: https://${INSPECTAI_DOMAIN}
+    restart: unless-stopped
+    environment:
+      INSPECTAI_DOMAIN: ${INSPECTAI_DOMAIN}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      api:
+        condition: service_healthy
+volumes:
+  api_data:
+  caddy_data:
+  caddy_config:

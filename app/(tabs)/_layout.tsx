@@ -32,7 +32,6 @@ import {
 } from '@/store/InspectionContext';
 import { useTheme } from '@/theme/ThemeProvider';
 import { RADIUS, TYPOGRAPHY } from '@/theme/tokens';
-import type { UserRole } from '@/types/inspection';
 
 type NavRouteHref = '/' | '/inspect' | '/inspections' | '/assets' | '/settings';
 
@@ -187,9 +186,7 @@ function DesktopSidebar(): React.JSX.Element {
   const {
     aiConfig,
     backendConnected,
-    setActiveRole,
     updateAiConfig,
-    showToast,
   } = useInspectionStore();
   const analytics = useInspectionAnalytics();
   const pathname = usePathname();
@@ -261,14 +258,7 @@ function DesktopSidebar(): React.JSX.Element {
     updateAiConfig({ language: nextLang });
   };
 
-  const handleRoleChange = (nextRole: UserRole) => {
-    setActiveRole(nextRole);
-    showToast(
-      t('audit.role_switched'),
-      `${t('roles.activeRole')}: ${t(`roles.${nextRole}`)}`,
-      'info'
-    );
-  };
+
 
   return (
     <View
@@ -431,7 +421,7 @@ function DesktopSidebar(): React.JSX.Element {
           </Text>
           <RoleBadge
             role={aiConfig.activeRole}
-            onRoleChange={handleRoleChange}
+            onRoleChange={undefined}
             labelOverride={t(`roles.${aiConfig.activeRole}`)}
             size="sm"
             style={styles.roleBadgeFull}

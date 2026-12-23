@@ -1,4 +1,7 @@
-import React, { useMemo, useState } from 'react';
+import { EvidencePhoto } from '@/components/inspection/EvidencePhoto';
+import { downloadProductFile } from '@/services/productApi';
+import { useSession } from '@/store/SessionContext';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Image,
   Platform,
@@ -232,8 +235,15 @@ function extractInlineSvgXml(uri: string | undefined): string | null {
 function formatPhysicalDimensions(
   bbox: BoundingBox,
   scaleMmWidth: number,
-  unitSystem: UnitSystem
+  unitSystem: UnitSystem,
+  calibrated = true
 ): { dimText: string; areaText: string } {
+  if (!calibrated) {
+    return {
+      dimText: (bbox.width * 100).toFixed(1) + '% × ' + (bbox.height * 100).toFixed(1) + '% of image',
+      areaText: (bbox.width * bbox.height * 100).toFixed(1) + '% of image area',
+    };
+  }
   const safeScale =
     Number.isFinite(scaleMmWidth) && scaleMmWidth > 0 ? scaleMmWidth : 120;
   const wMm = Math.max(0.1, bbox.width * safeScale);
@@ -245,14 +255,14 @@ function formatPhysicalDimensions(
     const hIn = hMm / MM_PER_INCH;
     const areaIn2 = areaMm2 / (MM_PER_INCH * MM_PER_INCH);
     return {
-      dimText: `${wIn.toFixed(2)} × ${hIn.toFixed(2)} in`,
-      areaText: `${areaIn2.toFixed(3)} in²`,
+      dimText: wIn.toFixed(2) + ' × ' + hIn.toFixed(2) + ' in',
+      areaText: areaIn2.toFixed(3) + ' in²',
     };
   }
 
   return {
-    dimText: `${wMm.toFixed(1)} × ${hMm.toFixed(1)} mm`,
-    areaText: `${areaMm2.toFixed(1)} mm²`,
+    dimText: wMm.toFixed(1) + ' × ' + hMm.toFixed(1) + ' mm',
+    areaText: areaMm2.toFixed(1) + ' mm²',
   };
 }
 
@@ -313,10 +323,12 @@ export default function InspectionDetailScreen(): React.JSX.Element {
   const { width } = useWindowDimensions();
   const { colors, shadows } = useTheme();
   const { lang, t } = useI18n();
+  const session = useSession();
   const {
     aiConfig,
     permissions,
     getInspectionById,
+    loadInspectionEvidence,
     updateDefectReview,
     updateNcrStatus,
     attachCapaReport,
@@ -325,6 +337,16 @@ export default function InspectionDetailScreen(): React.JSX.Element {
 
   const recordId = Array.isArray(params.id) ? params.id[0] : params.id;
   const record = recordId ? getInspectionById(recordId) : undefined;
+  const isSignedLocked = Boolean(session?.user && record?.signatureDataUri);
+  const needsEvidence = Boolean(
+    !record || record.evidenceOmitted || record.evidence?.some((item) => !item.imageUri)
+  );
+
+  useEffect(() => {
+    if (recordId && needsEvidence) {
+      void loadInspectionEvidence(recordId).catch((error) => showToast('Evidence unavailable', error instanceof Error ? error.message : 'Check your connection', 'warning'));
+    }
+  }, [recordId, needsEvidence]);
 
   const isDesktop = width >= 960;
 
@@ -335,7 +357,9 @@ export default function InspectionDetailScreen(): React.JSX.Element {
     height: 0,
   });
   const [ncrNote, setNcrNote] = useState('');
-  const [exporting, setExporting] = useState<'html' | 'json' | 'print' | null>(null);
+  const [exporting, setExporting] = useState<'html' | 'json' | 'print' | 'pdf' | null>(null);
+  const [originalOverlay, setOriginalOverlay] = useState(false);
+  const [viewIndex, setViewIndex] = useState(0);
   const [generatingCapa, setGeneratingCapa] = useState(false);
 
   const handleBack = () => {
@@ -446,6 +470,7 @@ export default function InspectionDetailScreen(): React.JSX.Element {
   const checklistPassed = record.checklistResults.filter((c) => c.passed === true).length;
   const checklistFailed = record.checklistResults.filter((c) => c.passed === false).length;
   const scaleMmWidth = record.scaleMmWidth ?? aiConfig.scaleMmWidth ?? 120;
+  const isScaleCalibrated = !record.inspectionMode || Boolean(record.scaleMmWidth && record.scaleMmWidth > 0);
   const certificatePayload = `inspectai://certificate/${record.code}`;
 
   const handleExport = async (format: 'html' | 'json') => {
@@ -523,7 +548,8 @@ export default function InspectionDetailScreen(): React.JSX.Element {
   };
 
   const handleDefectReview = (defect: DetectedDefect, nextState: DefectReviewState) => {
-    updateDefectReview(record.id, defect.id, nextState);
+    const updated = updateDefectReview(record.id, defect.id, nextState);
+    if (!updated) return;
     if (nextState === 'confirmed') {
       showToast(
         t('audit.defect_confirmed'),
@@ -596,7 +622,17 @@ export default function InspectionDetailScreen(): React.JSX.Element {
   // SUB-SECTIONS (Desktop 2-col and Mobile stacked)
   // =========================================================================
 
-  const specimenCard = (
+  const currentEvidence = record.evidence?.[Math.min(viewIndex, record.evidence.length - 1)];
+  const specimenCard = currentEvidence ? (
+    <Card><CardHeader><CardTitle>{lang === 'vi' ? 'Bằng chứng nhiều góc' : 'Inspection evidence'} · {record.evidence!.length}</CardTitle></CardHeader>
+    <CardContent style={{ gap: 12 }}>
+      <View style={{ flexDirection:'row',flexWrap:'wrap',gap:8 }}>{record.evidence!.map((item,index)=><Button key={item.id} size="sm" variant={viewIndex===index?'default':'outline'} onPress={()=>setViewIndex(index)}>{item.angle}</Button>)}</View>
+      <Switch label={lang==='vi'?'Xem vùng AI gốc':'Show original AI regions'} checked={originalOverlay} onCheckedChange={setOriginalOverlay}/>
+      <EvidencePhoto uri={currentEvidence.imageUri} original={originalOverlay} defects={record.defects.filter(d=>d.evidenceId===currentEvidence.id)}/>
+      <Text style={{color:colors.mutedForeground}}>{currentEvidence.modelVersion} · {currentEvidence.width} × {currentEvidence.height} · {currentEvidence.inferenceMs} ms</Text>
+      {record.defects.filter(d=>d.evidenceId===currentEvidence.id).map(d=><Text key={d.id} style={{color:colors.foreground}}>{d.label} · {d.reviewState} · {d.source}{d.inspectorNote?' · '+d.inspectorNote:''}</Text>)}
+    </CardContent></Card>
+  ) : (
     <Card variant="default" padding="none">
       <CardHeader
         bordered
@@ -739,9 +775,13 @@ export default function InspectionDetailScreen(): React.JSX.Element {
             </View>
             <Text style={styles.viewportHudText}>
               {showOverlays
-                ? lang === 'vi'
-                  ? `Hiệu chuẩn ${scaleMmWidth} mm · Chạm khung để chọn`
-                  : `Calibrated ${scaleMmWidth} mm · Tap box to highlight`
+                ? isScaleCalibrated
+                  ? lang === 'vi'
+                    ? 'Hiệu chuẩn ' + scaleMmWidth + ' mm · Chạm khung để chọn'
+                    : 'Calibrated ' + scaleMmWidth + ' mm · Tap box to highlight'
+                  : lang === 'vi'
+                    ? 'Khung lỗi theo tỉ lệ ảnh · Chạm khung để chọn'
+                    : 'Image-relative boxes · Tap box to highlight'
                 : lang === 'vi'
                   ? 'Đã ẩn khung lỗi'
                   : 'Overlays hidden'}
@@ -1045,9 +1085,13 @@ export default function InspectionDetailScreen(): React.JSX.Element {
       >
         <CardTitle>{t('inspect.defectReview')}</CardTitle>
         <CardDescription>
-          {lang === 'vi'
-            ? 'Xác nhận lỗi thật hoặc loại báo giả để tự động cập nhật quyết định lô hàng'
-            : 'Confirm true defects or reject false positives to recalculate lot disposition live'}
+          {isSignedLocked
+            ? lang === 'vi'
+              ? 'Bằng chứng đã ký (chỉ đọc) — duyệt hoặc yêu cầu kiểm tra lại trong Nhiệm vụ & quản lý'
+              : 'Signed evidence (read-only) — approve or request reinspection in Tasks & management'
+            : lang === 'vi'
+              ? 'Xác nhận lỗi thật hoặc loại báo giả để tự động cập nhật quyết định lô hàng'
+              : 'Confirm true defects or reject false positives to recalculate lot disposition live'}
         </CardDescription>
       </CardHeader>
 
@@ -1061,9 +1105,13 @@ export default function InspectionDetailScreen(): React.JSX.Element {
                 : 'Zero Non-Conformities Detected'
             }
             description={
-              lang === 'vi'
-                ? `Mẫu đạt chuẩn kiểm tra thị giác tự động với độ tin cậy ${(record.overallConfidence * 100).toFixed(1)}% (ngưỡng ${Math.round(record.confidenceThreshold * 100)}%).`
-                : `Specimen passed automated visual inference with ${(record.overallConfidence * 100).toFixed(1)}% confidence above the ${Math.round(record.confidenceThreshold * 100)}% threshold.`
+              record.inspectionMode
+                ? lang === 'vi'
+                  ? 'Không có phát hiện vượt ngưỡng; người kiểm tra đã xem ảnh và ký xác nhận.'
+                  : 'No findings exceeded the threshold; the inspector reviewed the image and signed off.'
+                : lang === 'vi'
+                  ? 'Mẫu đạt chuẩn kiểm tra thị giác tự động với độ tin cậy ' + (record.overallConfidence * 100).toFixed(1) + '% (ngưỡng ' + Math.round(record.confidenceThreshold * 100) + '%).'
+                  : 'Specimen passed automated visual inference with ' + (record.overallConfidence * 100).toFixed(1) + '% confidence above the ' + Math.round(record.confidenceThreshold * 100) + '% threshold.'
             }
           />
         ) : (
@@ -1075,7 +1123,8 @@ export default function InspectionDetailScreen(): React.JSX.Element {
             const dims = formatPhysicalDimensions(
               defect.bbox,
               scaleMmWidth,
-              aiConfig.unitSystem
+              aiConfig.unitSystem,
+              isScaleCalibrated
             );
 
             return (
@@ -1188,9 +1237,13 @@ export default function InspectionDetailScreen(): React.JSX.Element {
                       { color: colors.mutedForeground, fontVariant: ['tabular-nums'] },
                     ]}
                   >
-                    {lang === 'vi'
-                      ? `· Diện tích ${dims.areaText} (Khung ${scaleMmWidth} mm)`
-                      : `· Area ${dims.areaText} (FOV ${scaleMmWidth} mm)`}
+                    {isScaleCalibrated
+                      ? lang === 'vi'
+                        ? '· Diện tích ' + dims.areaText + ' (Khung ' + scaleMmWidth + ' mm)'
+                        : '· Area ' + dims.areaText + ' (FOV ' + scaleMmWidth + ' mm)'
+                      : lang === 'vi'
+                        ? '· Tỉ lệ ảnh ' + dims.areaText
+                        : '· Image-relative ' + dims.areaText}
                   </Text>
                 </View>
 
@@ -1273,42 +1326,51 @@ export default function InspectionDetailScreen(): React.JSX.Element {
                 <View style={styles.hitlBar}>
                   <Badge label={reviewMeta.label} variant={reviewMeta.variant} size="sm" dot />
 
-                  <View style={styles.hitlButtons}>
-                    <Button
-                      variant={defect.reviewState === 'confirmed' ? 'default' : 'outline'}
+                  {isSignedLocked ? (
+                    <Badge
+                      label={lang === 'vi' ? 'Đã khóa (đã ký)' : 'Locked (signed)'}
+                      variant="secondary"
                       size="sm"
-                      leftIcon={
-                        <Check
-                          size={13}
-                          color={
-                            defect.reviewState === 'confirmed'
-                              ? colors.primaryForeground
-                              : colors.status.success.solid
-                          }
-                        />
-                      }
-                      onPress={() => handleDefectReview(defect, 'confirmed')}
-                    >
-                      {t('common.confirm')}
-                    </Button>
-                    <Button
-                      variant={defect.reviewState === 'rejected' ? 'destructive' : 'outline'}
-                      size="sm"
-                      leftIcon={
-                        <X
-                          size={13}
-                          color={
-                            defect.reviewState === 'rejected'
-                              ? colors.destructiveForeground
-                              : colors.status.destructive.solid
-                          }
-                        />
-                      }
-                      onPress={() => handleDefectReview(defect, 'rejected')}
-                    >
-                      {t('common.reject')}
-                    </Button>
-                  </View>
+                      icon={<Lock size={11} color={colors.mutedForeground} />}
+                    />
+                  ) : (
+                    <View style={styles.hitlButtons}>
+                      <Button
+                        variant={defect.reviewState === 'confirmed' ? 'default' : 'outline'}
+                        size="sm"
+                        leftIcon={
+                          <Check
+                            size={13}
+                            color={
+                              defect.reviewState === 'confirmed'
+                                ? colors.primaryForeground
+                                : colors.status.success.solid
+                            }
+                          />
+                        }
+                        onPress={() => handleDefectReview(defect, 'confirmed')}
+                      >
+                        {t('common.confirm')}
+                      </Button>
+                      <Button
+                        variant={defect.reviewState === 'rejected' ? 'destructive' : 'outline'}
+                        size="sm"
+                        leftIcon={
+                          <X
+                            size={13}
+                            color={
+                              defect.reviewState === 'rejected'
+                                ? colors.destructiveForeground
+                                : colors.status.destructive.solid
+                            }
+                          />
+                        }
+                        onPress={() => handleDefectReview(defect, 'rejected')}
+                      >
+                        {t('common.reject')}
+                      </Button>
+                    </View>
+                  )}
                 </View>
               </Pressable>
             );
@@ -1537,9 +1599,13 @@ export default function InspectionDetailScreen(): React.JSX.Element {
                 { color: colors.foreground, fontVariant: ['tabular-nums'] },
               ]}
             >
-              {aiConfig.unitSystem === 'in'
-                ? `${(scaleMmWidth / MM_PER_INCH).toFixed(2)} in (${scaleMmWidth} mm)`
-                : `${scaleMmWidth} mm`}
+              {isScaleCalibrated
+                ? aiConfig.unitSystem === 'in'
+                  ? (scaleMmWidth / MM_PER_INCH).toFixed(2) + ' in (' + scaleMmWidth + ' mm)'
+                  : scaleMmWidth + ' mm'
+                : lang === 'vi'
+                  ? 'Chưa hiệu chuẩn · chỉ dùng tọa độ ảnh'
+                  : 'Not calibrated · image coordinates only'}
             </Text>
           }
         />
@@ -2014,6 +2080,7 @@ export default function InspectionDetailScreen(): React.JSX.Element {
       }
       rightActions={
         <View style={styles.exportActionsRow}>
+          <Button variant="outline" size="sm" disabled={exporting!==null || !record.synced} loading={exporting==='pdf'} onPress={async()=>{setExporting('pdf');try{await downloadProductFile(aiConfig.backendUrl,`/inspections/${encodeURIComponent(record.id)}/report.pdf`,record.code+'.pdf','application/pdf');}catch(e){showToast('PDF',String(e),'destructive');}finally{setExporting(null);}}}>PDF</Button>
           <Button
             variant="outline"
             size="sm"

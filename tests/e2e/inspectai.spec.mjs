@@ -429,7 +429,7 @@ async function runBackendApiSuite(baseUrl) {
   const cocoJson = await cocoRes.json();
   assert.equal(cocoJson.ok, true);
   assert.equal(cocoJson.format, 'coco');
-  assert.equal(cocoJson.bundle.categories.length, 7);
+  assert.equal(cocoJson.bundle.categories.length, 19);
   assert.equal(cocoJson.bundle.images.length, 1);
   assert.equal(cocoJson.bundle.annotations.length, 1);
   assert.ok(cocoJson.bundle.annotations[0].area > 0);

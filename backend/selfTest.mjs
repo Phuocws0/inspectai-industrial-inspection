@@ -391,7 +391,7 @@ async function runTests() {
       /^0 0\.430000 0\.400000 0\.180000 0\.180000$/,
       `Unexpected YOLO label line: ${labelTxt}`
     );
-    assert.ok(yoloJson.bundle['data.yaml'].includes('nc: 7'));
+    assert.ok(yoloJson.bundle['data.yaml'].includes('nc: 19'));
     assert.ok(yoloJson.bundle['classes.txt'].includes('surface_crack'));
 
     const cocoRes = await fetch(`${BASE_URL}/api/v1/datasets/export`, {
@@ -403,7 +403,7 @@ async function runTests() {
     const cocoJson = await cocoRes.json();
     assert.equal(cocoJson.ok, true);
     assert.equal(cocoJson.format, 'coco');
-    assert.equal(cocoJson.bundle.categories.length, 7);
+    assert.equal(cocoJson.bundle.categories.length, 19);
     assert.equal(cocoJson.bundle.images.length, 1);
     assert.equal(cocoJson.bundle.images[0].width, 320);
     assert.equal(cocoJson.bundle.images[0].height, 240);

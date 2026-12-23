@@ -12,7 +12,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libgl1 \
     libglib2.0-0 \
     libgomp1 \
-    curl \
+    curl fonts-dejavu-core \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
@@ -20,7 +20,9 @@ WORKDIR /app
 COPY requirements.txt /app/requirements.txt
 RUN pip install --upgrade pip && pip install -r /app/requirements.txt
 
-COPY main.py /app/main.py
+COPY main.py trained_vision.py workspace.py enterprise.py product.py pdf_report.py push_delivery.py scope.py worker.py migration_runner.py observability.py migrate.py /app/
+COPY migrations /app/migrations
+ENV INSPECTAI_WEIGHTS_DIR=/app/weights
 RUN mkdir -p /app/data /app/weights && useradd -m -u 10001 inspectai && chown -R inspectai:inspectai /app
 USER inspectai
 

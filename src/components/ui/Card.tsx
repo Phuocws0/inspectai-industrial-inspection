@@ -4,6 +4,7 @@ import {
   Pressable,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
   type GestureResponderEvent,
   type StyleProp,
@@ -113,19 +114,22 @@ export function CardHeader({
   className,
 }: CardHeaderProps): React.JSX.Element {
   const { colors } = useTheme();
+  const { width } = useWindowDimensions();
+  const stacked = Boolean(right) && width < 640;
   return (
     <View
       className={cn(className)}
       style={[
         styles.header,
+        stacked ? styles.headerStacked : undefined,
         bordered
           ? { borderBottomWidth: 1, borderBottomColor: colors.border, paddingBottom: 14 }
           : undefined,
         style,
       ]}
     >
-      <View style={styles.headerTextColumn}>{children}</View>
-      {right ? <View style={styles.headerRight}>{right}</View> : null}
+      <View style={[styles.headerTextColumn, stacked ? styles.headerTextFull : undefined]}>{children}</View>
+      {right ? <View style={[styles.headerRight, stacked ? styles.headerRightStacked : undefined]}>{right}</View> : null}
     </View>
   );
 }
@@ -242,14 +246,31 @@ const styles = StyleSheet.create({
     paddingTop: 18,
     paddingBottom: 12,
   },
+  headerStacked: {
+    flexDirection: 'column',
+    alignItems: 'stretch',
+    gap: 10,
+  },
   headerTextColumn: {
     flex: 1,
     minWidth: 0,
+  },
+  headerTextFull: {
+    flex: 0,
+    width: '100%',
   },
   headerRight: {
     flexShrink: 0,
     alignItems: 'flex-end',
     justifyContent: 'center',
+  },
+  headerRightStacked: {
+    width: '100%',
+    flexShrink: 1,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'flex-start',
   },
   content: {
     paddingHorizontal: 18,

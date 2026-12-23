@@ -1,3 +1,4 @@
+import { authenticatedFetch } from './workspaceApi';
 /**
  * InspectAI 5-Why Root-Cause & 8D CAPA Copilot (v2.0)
  *
@@ -31,7 +32,7 @@ interface DomainCapaTemplate {
   preventiveBase: string[];
 }
 
-const CATEGORY_CAPA_TEMPLATES: Record<DefectCategory, DomainCapaTemplate> = {
+const CATEGORY_CAPA_TEMPLATES: Partial<Record<DefectCategory, DomainCapaTemplate>> = {
   surface_crack: {
     rootCauseCategory: 'Material / Thermomechanical Fatigue & Stress Concentration (6M: Material & Machine)',
     isoClause: 'ISO 9001:2015 §10.2 · ASTM E1417 §7.2',
@@ -227,7 +228,19 @@ export function buildLocalIsoCapaReport(record: InspectionRecord): CapaReport {
 
   const primary = activeDefects[0];
   const secondary = activeDefects[1];
-  const template = CATEGORY_CAPA_TEMPLATES[primary.category] ?? CATEGORY_CAPA_TEMPLATES.surface_crack;
+  const template = CATEGORY_CAPA_TEMPLATES[primary.category] ?? {
+    rootCauseCategory: 'Visual non-conformance — cause to be investigated',
+    isoClause: 'Inspection specification / corrective action procedure',
+    buildFiveWhys: () => [
+      `Why 1: ${primary.label} was recorded on ${record.assetCode}.`,
+      'Why 2: Verify the finding using a second view or appropriate measurement.',
+      'Why 3: Identify the operation or material associated with the verified non-conformance.',
+      'Why 4: Determine which process control failed to prevent or detect the defect.',
+      'Why 5: Confirm the underlying cause through evidence and document the corrective action.',
+    ],
+    correctiveBase: ['Inspect and segregate affected items; verify the applicable acceptance criteria.'],
+    preventiveBase: ['Review the inspection template and record confirmed findings for future evaluation.'],
+  };
 
   const hasCritical = activeDefects.some((d) => d.severity === 'critical');
   const dueDays = hasCritical ? 3 : primary.severity === 'major' ? 7 : 14;
@@ -344,7 +357,7 @@ export async function generateCapaReport(
         imageUri:
           record.imageUri.length > 2048 ? '[omitted-for-capa-analysis]' : record.imageUri,
       };
-      const res = await fetch(`${base}/api/v1/capa/generate`, {
+      const res = await authenticatedFetch(`${base}/api/v1/capa/generate`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

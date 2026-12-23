@@ -1,112 +1,115 @@
-# InspectAI — Cross-Platform AI-Powered Industrial Inspection System
+# Cross-Platform AI-Powered Industrial Inspection System
 
-> **Enterprise-grade Cross-Platform Visual QA & NDT Inspection Platform** built with **React Native (Expo SDK 52 + Expo Router + React Native Web + NativeWind v4)**, a light-first **shadcn/ui Zinc** design system, a **Live Node 22 AI/Sync/SSE Backend**, a **Python FastAPI + YOLOv11 GPU Microservice**, and a **4-Layer Zero-Bug Verification Fortress**.
+InspectAI là đồ án React Native/Expo cho Android, iOS và Web. Web quản lý và điện thoại dùng chung **một backend FastAPI và PostgreSQL**. Phạm vi AI gồm bề mặt, cấu trúc nhìn thấy, lắp ráp và đầu nối điện.
 
----
+## Nâng cấp điều hành
 
-## Key Capabilities
+Phạm vi enterprise của đồ án là **giao diện chuyên nghiệp và luồng nghiệp vụ đầy đủ, demo local**. Màn nhiệm vụ có KPI, dạng thẻ/bảng/board, tìm kiếm và bộ lọc ưu tiên/nhà máy. Web và điện thoại dùng chung dữ liệu và phân quyền.
 
-- **True Cross-Platform Parity (iOS · Android · Desktop/Tablet Web)** — Single TypeScript codebase with an adaptive **shadcn/ui** shell (`248px` Left Sidebar on Desktop/Tablet Web, crisp Bottom Tab Bar on Mobile `< 768px`, Light/Dark Zinc themes, and 1-click **English / Tiếng Việt** bilingual UI).
-- **AI Visual Inspection Workbench Pro** — 4 calibrated industrial specimens (*HP Turbine Blade*, *SMT PCB*, *ASME Weld Seam*, *CNC 6061 Housing*), custom photo upload with auto-compression, **Live Camera / Webcam capture**, optical zoom (`1x–3x`), **direct drag-to-draw Bounding Boxes**, **AI Anomaly Thermal Heatmap + Before/After Split Curtain (`RAW | AI`)**, calibrated physical metrology (`mm` / `in`), real-time Confidence Slider (`50%–95%`), and **Digital Signature Pad**.
-- **ISO 2859-1 Batch Lot AQL Sampling** — Multi-sample lot inspection queue with automated `ACCEPT LOT` / `REJECT LOT` verdict computation (`AQL 0.65 / 1.0 / 2.5`) and 1-click NCR creation for failed units.
-- **Human-in-the-Loop (HITL) & Active Learning Loop** — Confirm/Reject AI detections, log manual defects, run SOP Checklists (*ISO 9001*, *IPC-A-610*, *AWS D1.1*, *CNC Tolerance*), and export confirmed annotations directly as **YOLOv8/v11 (`.txt` + `data.yaml`)** or **COCO 1.0 (`.json`)** training datasets (strictly excluding rejected false positives).
-- **AI Copilot 5-Why / 8D CAPA & ISO Certificates** — Automated 5-Why root cause & containment/corrective/preventive action generation, printable **ISO HTML / JSON Certificates** with embedded Inspector Signature and offline Verification QR Code.
-- **Enterprise Governance & Offline-First Resilience** — Global **`Ctrl+K` / `⌘K` Command Palette**, 3-role **RBAC** (`QC Inspector`, `QA Lead`, `Plant Manager`), immutable **Audit Trail**, Equipment **QR Asset Identification Tags & Scanner**, Zod runtime schema validation, global `ErrorBoundary`, and Offline Sync Queue.
+Mở **Tasks & management → Operations center** để quản lý nhà máy, SOP có phiên bản, lịch kiểm tra định kỳ và phiên đăng nhập. Xem [WORKSPACE_GUIDE.md](WORKSPACE_GUIDE.md) để demo; [ENTERPRISE_PLAN.md](ENTERPRISE_PLAN.md) ghi tiến độ. Các cấu hình triển khai trong [ENTERPRISE_RUNBOOK.md](ENTERPRISE_RUNBOOK.md) là tài liệu hỗ trợ tùy chọn, không phải điều kiện hoàn thành đồ án local.
 
----
+## Nâng cấp sản phẩm
 
-## System Architecture
+Màn **Bảo trì & AI** trong workspace kết nối kiểm định nhiều góc (1–4 ảnh), kiểm tra chất lượng ảnh, hiệu chỉnh/bổ sung lỗi YOLO, phê duyệt, giao sửa chữa và tái kiểm định. Có timeline/risk, dashboard AI/QC, PDF có chữ ký, xuất feedback YOLO/COCO đã duyệt và Demo Center cho bốn nhóm AI.
+
+Backend sử dụng schema PostgreSQL 4. Hướng dẫn chạy local, vận hành và tình trạng kiểm thử native ở [WORKSPACE_GUIDE.md](WORKSPACE_GUIDE.md#9-quy-trình-kiểm-định-và-bảo-trì-nâng-cấp). Kế hoạch và trạng thái 40 đầu việc được ghi trong [PRODUCT_UPGRADE_PLAN.md](PRODUCT_UPGRADE_PLAN.md).
+
+## Luồng sử dụng
+
+Quản lý đăng nhập → đăng ký thiết bị và QR → tạo tài khoản nhân viên → giao nhiệm vụ kèm checklist và hạn → nhân viên chụp/chọn ảnh, chạy YOLO, duyệt từng phát hiện và ký → đồng bộ hồ sơ → quản lý duyệt hoặc yêu cầu kiểm tra lại → nhân viên nhận thông báo trong app.
+
+- Tài khoản: ba vai trò do backend kiểm soát; tạo/sửa/khóa tài khoản, đặt lại và đổi mật khẩu, đăng xuất và thu hồi phiên.
+- Thiết bị: mã duy nhất, ảnh, serial, nhà máy/vị trí, sửa, ngừng sử dụng; chỉ xóa đăng ký chưa có lịch sử. Tem QR dùng encoder chuẩn; app có camera scanner, web có tìm mã.
+- Nhiệm vụ: giao người thực hiện, nhóm AI, checklist, hướng dẫn, hạn, lọc việc của tôi/chờ duyệt/quá hạn, hủy có lý do. Mẫu số lượng lắp ráp được quản lý cấu hình và cố định theo nhiệm vụ.
+- Hồ sơ: kiểm tra QC và chữ ký trước khi lưu; server gán danh tính, chặn sửa bằng chứng đã ký, đồng bộ theo ID không tạo trùng. Duyệt độc lập, không tự duyệt hồ sơ của mình. NCR/CAPA là metadata xử lý riêng có kiểm tra quyền và revision.
+- Offline: lưu hồ sơ và hàng đợi theo tài khoản/backend, cache nhiệm vụ, thử đồng bộ lại khi mở app/có mạng và mỗi 15 giây khi app hoạt động. Inference YOLO cần kết nối backend; tác vụ duyệt/quản trị cần mạng.
+- Thông báo: giao việc, yêu cầu duyệt, kết quả duyệt/kiểm tra lại, quá hạn; cập nhật trong app, chưa phải push notification của hệ điều hành.
+
+## Chạy dự án
+
+```bash
+npm install
+python3 -m venv .venv
+. .venv/bin/activate
+pip install -r backend/fastapi_yolo/requirements.txt
+python backend/setup_local.py
+docker compose up -d db
+npm run backend
+# Terminal riêng để chạy lịch/nhắc quá hạn:
+npm run worker
+```
+
+Mở terminal khác và chạy `npm run web` hoặc `npm start` cho Expo Go. Đọc mã khởi tạo tại `backend/data/workspace.setup-key`, bấm **First-time setup / Check backend** ở màn hình đăng nhập để tạo quản lý đầu tiên. Đây là khóa khởi tạo cục bộ, không phải tài khoản/mật khẩu có sẵn trong mã nguồn.
+
+Để chạy cả API trong Docker: `docker compose up -d --build`. Khi đó lấy setup key bằng `docker compose exec api cat /app/data/workspace.setup-key`. PostgreSQL và dữ liệu API dùng các named volume riêng; không xóa volume nếu muốn giữ dữ liệu.
+
+Điện thoại cần cùng mạng với máy backend và dùng URL LAN, ví dụ `http://192.168.1.20:8000`. `127.0.0.1` trên điện thoại là chính điện thoại. Hướng dẫn chi tiết: [WORKSPACE_GUIDE.md](WORKSPACE_GUIDE.md).
+
+## Kiến trúc hiện tại
 
 ```mermaid
 flowchart LR
-    subgraph Client["Cross-Platform Client (React Native · Expo SDK 52 · shadcn/ui)"]
-        SHELL["Adaptive Shell<br/>Sidebar / Bottom Tabs · Ctrl+K · EN/VI"]
-        STUDIO["AI Studio Pro<br/>Zoom · Draw BBox · Heatmap · Camera · Batch AQL"]
-        GOV["Compliance & Assets<br/>Reports · NCR · CAPA 5-Why · Audit Trail · QR Tags"]
-        STORE[("InspectionContext + Zod + AsyncStorage<br/>ImageCompressor · Offline Sync Queue")]
-    end
-
-    subgraph Backend["Live AI & Sync Backend (backend/)"]
-        NODE["Node 22 Server (:8000)<br/>IoU NMS · Atomic JSON-WAL · SSE · YOLO/COCO Export"]
-        FASTAPI["FastAPI + Ultralytics YOLOv11<br/>GPU Microservice (backend/fastapi_yolo/)"]
-    end
-
-    SHELL --> STUDIO & GOV
-    STUDIO & GOV <--> STORE
-    STORE <-->|"REST + SSE Sync"| NODE
-    STUDIO -.->|"Optional GPU Inference"| FASTAPI
+    WEB[Web quản lý] --> API[FastAPI: tài khoản, thiết bị, nhiệm vụ, hồ sơ]
+    MOBILE[App Android / iOS] --> API
+    API --> PG[(PostgreSQL)]
+    API --> YOLO[YOLO11 weights]
+    WEB --> CACHE[Cache và hàng đợi riêng theo tài khoản]
+    MOBILE --> CACHE
 ```
 
-For deep technical documentation (Sequence Diagrams, State Machines, ERD, and 4-Layer Zero-Bug Architecture), see [`ARCHITECTURE_PLAN.md`](./ARCHITECTURE_PLAN.md).
+`backend/server.mjs` là bản demo Node cũ, chỉ chạy riêng bằng `npm run backend:demo`; không dùng cho workspace có đăng nhập và giao việc. Chức năng AI mô phỏng cũ vẫn được đánh dấu demo. Chức năng nhận diện thật nằm ở **Trained AI inspection** và luồng nhiệm vụ.
 
----
+## Trained AI Inspection
 
-## Quickstart
+Open **Trained AI inspection** from the Inspection screen. The four modes use local YOLO11 weights: steel surface defects, structural/visual anomalies, MVTec fastener recognition with a configurable count/region template, and splicing connector anomalies. A successful inference does not create a pass by itself: the inspector reviews findings, confirms the image, signs, then saves and syncs the record.
 
-### Prerequisites
-- **Node.js `>= 20`** (verified on `v22.11.0`) & **npm**
-- *(Optional)* **Expo Go** on iOS / Android for mobile device preview
-- *(Optional)* **Python 3.10+** + Docker for GPU FastAPI/YOLOv11 deployment in `backend/fastapi_yolo/`
+### Held-out evaluation
 
-### 1. Install Dependencies
-```bash
-npm install --legacy-peer-deps
-```
+| Mode / dataset | mAP50 | Deployment |
+|---|---:|---|
+| Surface · rolled steel (NEU-DET, 360 images) | 72.98% | Default surface profile |
+| Surface · expanded S2 (NEU-DET + GC10 + 3CAD, 949 images) | 56.59% | Experimental selectable profile |
+| Assembly · MVTec Screws (60 images) | 98.39% | Component detector and template rules |
+| Structure · specialist, product-family scoped test | 32.86% | Experimental, structural damage and contamination |
+| Electrical · baseline curated LOCO + MPDD (398-image combined evaluation) | 24.87% | Experimental baseline |
 
-### 2. Start the Live AI & Sync Backend (Terminal 1)
-```bash
-npm run backend
-```
-Starts the zero-dependency Node 22 AI/Sync/SSE server at `http://127.0.0.1:8000` (health check: `GET /api/v1/health`).
+Choose **Surface type → Rolled steel (NEU-DET)** or **Aluminum / expanded metals (experimental)** before scanning. The S2 profile uses 768 px and its metrics cover the combined held-out dataset; this does not establish reliable detection on every metal or part. The structure specialist has AP50 25.58% for structural damage and 40.15% for surface contamination. The electrical baseline's 24.87% is the combined anomaly test mAP50, not a connector-only score. All AI findings require independent QC review. The 98.39% component mAP50 applies to the 13 screw/nut types on the MVTec Screws dataset.
 
-### 3. Run the Cross-Platform App (Terminal 2)
-- **Web (Desktop & Mobile Responsive)**:
-  ```bash
-  npm run web
-  ```
-- **iOS / Android (Expo Go)**:
-  ```bash
-  npm start
-  ```
-- **Production Web Bundle (`dist/`)**:
-  ```bash
-  npm run export:web
-  ```
+The approved local demo checkpoints are installed by `python -m backend.training.install_demo_models --install` from the downloaded, SHA-verified artifacts. The structure specialist's checkpoint and metrics were recovered after a Kaggle packaging failure; its full dataset audit was unavailable. Both experimental models have explicit UI warnings.
 
----
+The LOCO/MPDD experiment converts masks to boxes and creates new disjoint train/validation/test splits; its metrics are not the official unsupervised benchmark scores. Dataset manifests, CSV curves, metrics, training scripts, and Kaggle notebook links are documented in PROJECT_PLAN.md and backend/training/. MVTec assets are for non-commercial research under CC BY-NC-SA 4.0.
 
-## 4-Layer Zero-Bug Verification Suite
+Model files are local runtime artifacts under backend/data/weights/ and are excluded from Git. The private Kaggle kernels are inspectai-surface-yolo11-20261221 and inspectai-assembly-yolo11-20261221. To fetch the checkpoints after authenticating the Kaggle CLI:
 
-Run all static, lint, unit/property-based, and full-stack integration checks locally:
+    python -m pip install kaggle
+    python backend/training/download_kaggle_artifacts.py
+
+Start FastAPI from the repository root:
+
+    python3 -m venv .venv
+    . .venv/bin/activate
+    pip install -r backend/fastapi_yolo/requirements.txt
+    uvicorn backend.fastapi_yolo.main:app --host 0.0.0.0 --port 8000
+
+Then start the app with npm run web. Open Trained AI inspection and use Refresh models. For a phone on the same Wi-Fi, set the backend URL in Settings to the computer’s LAN address, such as http://192.168.1.20:8000; 127.0.0.1 on the phone points back to the phone itself.
+
+The model API is GET /api/v1/trained/models, GET /api/v1/trained/samples/{mode}, and POST /api/v1/trained/predict. Missing weights are shown as unavailable and inference returns an error instead of a synthetic result.
+
+
+## Kiểm tra
 
 ```bash
-npm run typecheck   # TypeScript strict (0 errors)
-npm run lint        # ESLint 9 flat config (--max-warnings=0)
-npm test            # Vitest Unit & Property-Based Invariants (21/21 PASS)
-npm run test:e2e    # Live Backend REST/SSE (9/9) + Playwright Browser E2E (9/9)
+npm run typecheck
+npm run lint
+npm test
+npm run export:web
+# Trong Python virtualenv:
+pip install -r backend/fastapi_yolo/requirements-dev.txt
+python -m playwright install chromium
+npm run test:api
+npm run test:e2e
 ```
 
----
+Bộ E2E workspace tạo database PostgreSQL test có tên riêng, chạy FastAPI tạm và hai phiên trình duyệt độc lập; tự xóa database test sau chạy. `PLAYWRIGHT_CHROMIUM_EXECUTABLE` chọn browser đã cài, `PLAYWRIGHT_PYTHON` chọn môi trường Python có Playwright. Không dùng database ứng dụng làm database test.
 
-## Project Structure
-
-```text
-├── app/                         # Expo Router screens (Dashboard, AI Studio, Reports, Assets, Settings, Details)
-├── src/
-│   ├── components/
-│   │   ├── ui/                  # shadcn/ui RN primitives (Button, Card, CommandPalette, SignaturePad, QrCodeCard, ...)
-│   │   ├── common/              # Global ErrorBoundary
-│   │   ├── charts/              # Memoized pure react-native-svg industrial charts
-│   │   ├── inspection/          # BoundingBoxCanvas Pro, DefectReviewPanel, LiveCameraModal
-│   │   └── layout/              # Responsive AppShell
-│   ├── services/                # AI Vision Engine, ImageCompressor, CAPA 5-Why, Active Learning & Certificate Exporters
-│   ├── store/                   # InspectionContext (Zod-safe AsyncStorage, RBAC, Audit Trail, Live Sync)
-│   ├── schemas/                 # Zod runtime schemas & bounding-box sanitizers
-│   ├── i18n/                    # Bilingual English / Vietnamese dictionary & provider
-│   ├── theme/                   # Light & Dark Zinc shadcn tokens + ThemeProvider
-│   ├── data/                    # Calibrated 800x540 industrial SVG specimens & realistic seed dataset
-│   └── types/                   # Strict TypeScript domain contracts
-├── backend/                     # Live Node 22 AI/Sync/SSE/Dataset server + fastapi_yolo/ GPU microservice
-├── tests/                       # Vitest Unit/PBT invariants & Playwright Full-Stack E2E suite
-└── ARCHITECTURE_PLAN.md         # Full system blueprint & thesis architecture specification
-```
+[PROJECT_PLAN.md](PROJECT_PLAN.md) ghi tiến độ, giới hạn và bằng chứng kiểm tra. Android/iOS runtime, camera và QR scanner vẫn cần kiểm tra trên thiết bị thật; build bundle và kiểm tra web ở kích thước điện thoại không thay thế bước này.

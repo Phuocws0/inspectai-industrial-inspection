@@ -29,6 +29,7 @@ yarn-error.*
 # Environment
 .env
 .env.local
+.env.production
 .env.*.local
 
 # OS & Editor
@@ -46,5 +47,6 @@ __pycache__/
 # Internal Agent / Scratch
 .aevum/
 .agents/
+.github/modernize/.runtime/
 test-results/
 playwright-report/

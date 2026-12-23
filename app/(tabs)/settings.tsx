@@ -1,3 +1,4 @@
+import { useSession } from '@/store/SessionContext';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Animated,
@@ -85,7 +86,6 @@ import type {
   SyncQueueAction,
   SyncQueueStatus,
   UnitSystem,
-  UserRole,
 } from '@/types/inspection';
 
 const PROVIDER_DEFAULT_MODELS: Record<AiProviderMode, string> = {
@@ -154,6 +154,7 @@ function formatKb(bytes: number): string {
 }
 
 export default function SettingsScreen(): React.JSX.Element {
+  const session = useSession();
   const router = useRouter();
   const { width } = useWindowDimensions();
   const { mode, setMode, colors } = useTheme();
@@ -171,7 +172,6 @@ export default function SettingsScreen(): React.JSX.Element {
     isSyncing,
     syncProgress,
     updateAiConfig,
-    setActiveRole,
     checkBackendHealth,
     refreshStorageStats,
     appendAuditLog,
@@ -391,14 +391,7 @@ export default function SettingsScreen(): React.JSX.Element {
     updateAiConfig({ language: nextLang });
   };
 
-  const handleRoleChange = (nextRole: UserRole) => {
-    setActiveRole(nextRole);
-    showToast(
-      t('audit.role_switched'),
-      `${t('roles.activeRole')}: ${t(`roles.${nextRole}`)}`,
-      'info'
-    );
-  };
+
 
   const handlePingBackend = async () => {
     setPingingBackend(true);
@@ -1192,17 +1185,7 @@ export default function SettingsScreen(): React.JSX.Element {
           <Text style={[TYPOGRAPHY.label, { color: colors.foreground }]}>
             {t('roles.activeRole')}
           </Text>
-          <SegmentedTabs<UserRole>
-            value={aiConfig.activeRole}
-            onValueChange={handleRoleChange}
-            scrollable={width < 520}
-            fullWidth={width >= 520}
-            options={[
-              { value: 'qc_inspector', label: t('roles.qc_inspector') },
-              { value: 'qa_lead', label: t('roles.qa_lead') },
-              { value: 'plant_manager', label: t('roles.plant_manager') },
-            ]}
-          />
+          <RoleBadge role={aiConfig.activeRole} labelOverride={t(`roles.${aiConfig.activeRole}`)} />
           <Text style={[TYPOGRAPHY.caption, { color: colors.mutedForeground }]}>
             {t(`roles.${aiConfig.activeRole}.desc`)}
           </Text>
@@ -1780,7 +1763,7 @@ export default function SettingsScreen(): React.JSX.Element {
           <View style={styles.desktopColSecondary}>
             {workspaceRbacStorageCard}
             {offlineSyncCard}
-            {resetCard}
+            {!session?.user && resetCard}
           </View>
         </View>
       ) : (
@@ -1790,7 +1773,7 @@ export default function SettingsScreen(): React.JSX.Element {
           {offlineSyncCard}
           {activeLearningCard}
           {workspaceRbacStorageCard}
-          {resetCard}
+          {!session?.user && resetCard}
         </View>
       )}
 

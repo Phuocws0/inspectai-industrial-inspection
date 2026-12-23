@@ -1,0 +1,54 @@
+name: inspectai
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-inspectai}
+      POSTGRES_USER: ${POSTGRES_USER:-inspectai}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-55432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+  api:
+    build: backend/fastapi_yolo
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-inspectai}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-inspectai}
+      INSPECTAI_DB_PATH: /app/data/inspectai_db.json
+      INSPECTAI_WEIGHTS_DIR: /app/weights
+      INSPECTAI_CORS_ORIGINS: ${INSPECTAI_CORS_ORIGINS:-*}
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/api/v1/ready"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+    ports:
+      - "${API_PORT:-8000}:8000"
+    volumes:
+      - api_data:/app/data
+      - ./backend/data/weights:/app/weights:ro
+    depends_on:
+      db:
+        condition: service_healthy
+  worker:
+    build: backend/fastapi_yolo
+    restart: unless-stopped
+    command: ["python", "worker.py"]
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-inspectai}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-inspectai}
+      INSPECTAI_DB_PATH: /app/data/inspectai_db.json
+    volumes:
+      - api_data:/app/data
+    depends_on:
+      db:
+        condition: service_healthy
+volumes:
+  postgres_data:
+  api_data:

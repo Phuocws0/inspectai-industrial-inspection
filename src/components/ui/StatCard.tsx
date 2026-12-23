@@ -4,6 +4,7 @@ import {
   Pressable,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
   type GestureResponderEvent,
   type StyleProp,
@@ -52,6 +53,7 @@ export function StatCard({
   testID,
 }: StatCardProps): React.JSX.Element {
   const { colors, shadows } = useTheme();
+  const { width } = useWindowDimensions();
   const [hovered, setHovered] = useState(false);
 
   const tonePalette = getStatusColors(colors, tone);
@@ -83,7 +85,7 @@ export function StatCard({
     <>
       <View style={styles.topRow}>
         <Text
-          numberOfLines={1}
+          numberOfLines={2}
           style={[
             TYPOGRAPHY.label,
             styles.title,
@@ -174,7 +176,7 @@ export function StatCard({
     borderColor: onPress && hovered ? colors.borderStrong : colors.border,
     borderWidth: 1,
     borderRadius: RADIUS.xl,
-    padding: 18,
+    padding: width < 400 ? 14 : 18,
   };
 
   if (onPress) {

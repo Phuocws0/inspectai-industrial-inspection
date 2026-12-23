@@ -33,8 +33,22 @@ import cv2
 import numpy as np
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
+from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field
+
+try:
+    from .trained_vision import router as trained_router
+    from .workspace import WorkspaceStore, router as workspace_router, snapshot as workspace_snapshot
+    from .enterprise import router as enterprise_router
+    from .product import router as product_router
+    from .observability import install as install_observability, error_payload, request_id
+except ImportError:
+    from trained_vision import router as trained_router
+    from workspace import WorkspaceStore, router as workspace_router, snapshot as workspace_snapshot
+    from enterprise import router as enterprise_router
+    from product import router as product_router
+    from observability import install as install_observability, error_payload, request_id
 
 try:
     from ultralytics import YOLO  # type: ignore
@@ -61,6 +75,9 @@ DEFECT_CATEGORIES: List[str] = [
     "coating_void",
     "dimensional_burr",
 ]
+
+DATASET_CATEGORIES = [*DEFECT_CATEGORIES, "surface_inclusion", "surface_patch", "surface_pitting", "rolled_in_scale", "surface_scratch",
+                      "missing_component", "extra_component", "wrong_component", "incorrect_assembly", "structural_damage", "connector_damage", "surface_contamination"]
 
 DEFECT_TAXONOMY: Dict[str, Dict[str, str]] = {
     "surface_crack": {
@@ -602,12 +619,36 @@ class VisionEngine:
 
 
 app = FastAPI(title=SERVICE_NAME, version=SERVICE_VERSION)
+app.include_router(trained_router)
+app.include_router(workspace_router)
+app.include_router(enterprise_router)
+app.include_router(product_router)
+app.state.workspace = WorkspaceStore(os.getenv("DATABASE_URL", ""), DB_FILE_PATH.parent)
+
+
+@app.middleware("http")
+async def authenticate_workspace(request: Request, call_next):
+    public_paths = {"/health", "/api/v1/health", "/api/v1/live", "/api/v1/ready", "/api/v1/auth/status", "/api/v1/auth/login", "/api/v1/auth/setup", "/docs", "/openapi.json", "/redoc", "/docs/oauth2-redirect"}
+    if request.method != "OPTIONS" and request.url.path.rstrip("/") not in public_paths:
+        try:
+            request.state.user = await run_in_threadpool(app.state.workspace.user, request)
+            if request.url.path == "/api/v1/events":
+                app.state.workspace.admin(request.state.user)
+            elif request.url.path.startswith("/api/v1/datasets/"):
+                app.state.workspace.manager(request.state.user)
+        except HTTPException as error:
+            return JSONResponse(error_payload(error.status_code,error.detail,request_id.get()), status_code=error.status_code)
+    return await call_next(request)
+
+
+install_observability(app)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=os.getenv("INSPECTAI_CORS_ORIGINS", "*").split(","),
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["X-Request-ID"],
 )
 
 store = AtomicJsonWalStore(DB_FILE_PATH)
@@ -628,6 +669,12 @@ async def broadcast_event(event_name: str, payload: Dict[str, Any]) -> None:
             pass
 
 
+def workspace_stats():
+    with app.state.workspace.tx() as database:
+        return {table: database.execute(f'SELECT COUNT(*) AS count FROM {table}').fetchone()['count']
+                for table in ('users', 'assets', 'tasks', 'inspections', 'audit')}
+
+
 @app.get("/health")
 @app.get("/api/v1/health")
 async def health() -> Dict[str, Any]:
@@ -637,7 +684,8 @@ async def health() -> Dict[str, Any]:
         "version": SERVICE_VERSION,
         "model": engine.model_version,
         "uptimeSec": round(time.monotonic() - started_at, 1),
-        "dbStats": store.get_stats(),
+        "database": "postgresql",
+        "databaseReady": True,
         "metrics": store.state.get("metrics", {}),
         "sseClients": len(sse_subscribers),
         "timestamp": utc_now_iso(),
@@ -661,138 +709,47 @@ async def predict(req: PredictRequest) -> Dict[str, Any]:
 
 
 @app.get("/api/v1/inspections")
-async def list_inspections(
-    plantId: Optional[str] = None,
-    status: Optional[str] = None,
-    limit: Optional[int] = Query(default=None, ge=1, le=5000),
-) -> Dict[str, Any]:
-    items = list(store.state.get("inspections", []))
+async def list_inspections(request: Request, plantId: Optional[str] = None, status: Optional[str] = None,
+                           limit: int = Query(default=100, ge=1, le=500), after: int = Query(default=0, ge=0), summaries: bool = False) -> Dict[str, Any]:
+    items = app.state.workspace.records(request.state.user, limit=limit+1, after=after, summaries=summaries)
     if plantId:
         items = [r for r in items if r.get("plantId") == plantId]
     if status:
         items = [r for r in items if r.get("status") == status]
-    if limit:
-        items = items[:limit]
-    return {
-        "ok": True,
-        "count": len(items),
-        "inspections": items,
-        "serverTimestamp": utc_now_iso(),
-    }
+    more=len(items)>limit
+    items=items[:limit]
+    return {"ok": True, "count": len(items), "inspections": items, "hasMore": more, "nextCursor": items[-1]["serverSeq"] if more else None, "serverTimestamp": utc_now_iso()}
+
+
+@app.get("/api/v1/inspections/{inspection_id}")
+async def get_inspection(inspection_id: str, request: Request):
+    record = app.state.workspace.record(request.state.user,inspection_id)
+    return {"ok": True, "inspection": record}
 
 
 @app.post("/api/v1/inspections/sync")
-async def sync_inspections(req: SyncRequest) -> Dict[str, Any]:
-    now = utc_now_iso()
-    existing_idx = {
-        r.get("id"): i
-        for i, r in enumerate(store.state["inspections"])
-        if r.get("id")
-    }
-    synced_ids: List[str] = []
-    inserted = 0
-    updated = 0
-
-    for raw in req.inspections:
-        rec_id = raw.get("id") or f"insp-{uuid.uuid4().hex[:10]}"
-        normalized = {**raw, "id": rec_id, "synced": True, "syncedAt": now}
-        if rec_id in existing_idx:
-            store.state["inspections"][existing_idx[rec_id]] = {
-                **store.state["inspections"][existing_idx[rec_id]],
-                **normalized,
-            }
-            updated += 1
-        else:
-            store.state["inspections"].insert(0, normalized)
-            existing_idx = {
-                r.get("id"): i
-                for i, r in enumerate(store.state["inspections"])
-                if r.get("id")
-            }
-            inserted += 1
-        synced_ids.append(rec_id)
-
-    audit_synced = 0
-    if req.auditLogs:
-        seen_audit = {a.get("id") for a in store.state["auditLogs"]}
-        for entry in req.auditLogs:
-            aid = entry.get("id") or f"audit-{uuid.uuid4().hex[:10]}"
-            if aid not in seen_audit:
-                store.state["auditLogs"].insert(0, {**entry, "id": aid})
-                seen_audit.add(aid)
-                audit_synced += 1
-
-    store.state["metrics"]["totalSyncs"] += 1
-    store.state["metrics"]["lastSyncAt"] = now
-    store.persist()
-
-    await broadcast_event(
-        "sync_completed",
-        {"syncedIds": synced_ids, "totalStored": len(store.state["inspections"])},
-    )
-    return {
-        "ok": True,
-        "syncedIds": synced_ids,
-        "insertedCount": inserted,
-        "updatedCount": updated,
-        "auditLogsSynced": audit_synced,
-        "totalStored": len(store.state["inspections"]),
-        "dbStats": store.get_stats(),
-        "serverTimestamp": now,
-    }
+async def sync_inspections(req: SyncRequest, request: Request) -> Dict[str, Any]:
+    return app.state.workspace.sync(request.state.user, req.inspections)
 
 
 @app.get("/api/v1/audit-logs")
-async def get_audit_logs(
-    limit: int = Query(default=200, ge=1, le=2500),
-) -> Dict[str, Any]:
-    logs = store.state.get("auditLogs", [])[:limit]
-    return {
-        "ok": True,
-        "count": len(logs),
-        "auditLogs": logs,
-        "serverTimestamp": utc_now_iso(),
-    }
+async def get_audit_logs(request: Request, limit: int = Query(default=200, ge=1, le=2500)):
+    logs = workspace_snapshot(request)["auditLogs"][:limit]
+    return {"ok": True, "count": len(logs), "auditLogs": logs, "serverTimestamp": utc_now_iso()}
 
 
 @app.post("/api/v1/audit-logs")
-async def post_audit_logs(request: Request) -> Dict[str, Any]:
-    body = await request.json()
-    entries = (
-        body
-        if isinstance(body, list)
-        else body.get("auditLogs", [body.get("entry", body)])
-    )
-    seen = {a.get("id") for a in store.state["auditLogs"]}
-    saved: List[Dict[str, Any]] = []
-    for entry in entries:
-        if not isinstance(entry, dict):
-            continue
-        aid = entry.get("id") or f"audit-{uuid.uuid4().hex[:10]}"
-        if aid in seen:
-            continue
-        doc = {"id": aid, "timestamp": utc_now_iso(), **entry}
-        store.state["auditLogs"].insert(0, doc)
-        seen.add(aid)
-        saved.append(doc)
-    store.persist()
-    if saved:
-        await broadcast_event("audit_log", {"savedCount": len(saved), "latest": saved[0]})
-    return {
-        "ok": True,
-        "savedCount": len(saved),
-        "auditLogs": saved,
-        "totalAuditLogs": len(store.state["auditLogs"]),
-        "serverTimestamp": utc_now_iso(),
-    }
+async def post_audit_logs(request: Request):
+    # Authoritative audit entries are generated transactionally by server actions.
+    raise HTTPException(405, "Audit entries are generated by server operations")
 
 
 @app.post("/api/v1/capa/generate")
-async def generate_capa(req: CapaGenerateRequest) -> Dict[str, Any]:
+async def generate_capa(req: CapaGenerateRequest, request: Request) -> Dict[str, Any]:
     record = req.record
     if record is None and req.inspectionId:
         record = next(
-            (r for r in store.state["inspections"] if r.get("id") == req.inspectionId),
+            (r for r in app.state.workspace.records(request.state.user) if r.get("id") == req.inspectionId),
             None,
         )
     if not record:
@@ -836,6 +793,21 @@ async def generate_capa(req: CapaGenerateRequest) -> Dict[str, Any]:
         "source": "ai_backend",
     }
 
+    if record.get("inspectionMode"):
+        capa.update({
+            "fiveWhys": [
+                "Why 1: Review the signed visual observations and confirm the affected component.",
+                "Why 2: The root cause is not established by a photograph or bounding box.",
+                "Why 3: Gather assembly records, measurements and process history.",
+                "Why 4: Compare evidence against the approved inspection template.",
+                "Why 5: A responsible engineer must validate the cause and corrective action.",
+            ],
+            "rootCauseCategory": "Unverified — visual evidence only",
+            "immediateContainment": "Follow the signed QC disposition and retain the image and inspection record.",
+            "correctiveActions": ["Independently verify the flagged condition on the actual component.", "Inspect again after any corrective work and submit a new signed record."],
+            "preventiveActions": ["Review the checklist and approved assembly reference.", "Collect reviewed examples for future model evaluation."],
+            "isoClause": "Internal visual QC review; external compliance not assessed",
+        })
     store.state["metrics"]["totalCapaGenerated"] += 1
     store.persist()
     await broadcast_event(
@@ -853,8 +825,12 @@ def _build_export_payload(
     samples: List[Dict[str, Any]] = []
 
     for idx, rec in enumerate(inspections):
+        if rec.get("evidenceVersion") == 2:
+            continue  # Multi-view training feedback requires explicit QA approval.
         valid = []
         for d in rec.get("defects", []) or []:
+            if d.get("source") == "template_rule":
+                continue
             st = d.get("reviewState")
             if st == "rejected":
                 skipped_rejected += 1
@@ -870,7 +846,7 @@ def _build_export_payload(
             if w <= 0 or h <= 0:
                 continue
             cat = d.get("category", "surface_crack")
-            cls_id = DEFECT_CATEGORIES.index(cat) if cat in DEFECT_CATEGORIES else 0
+            cls_id = DATASET_CATEGORIES.index(cat) if cat in DATASET_CATEGORIES else 0
             exported_boxes += 1
             valid.append(
                 {
@@ -923,7 +899,7 @@ def _build_export_payload(
             ],
             "categories": [
                 {"id": i + 1, "name": name, "supercategory": "industrial_defect"}
-                for i, name in enumerate(DEFECT_CATEGORIES)
+                for i, name in enumerate(DATASET_CATEGORIES)
             ],
             "images": [
                 {
@@ -964,11 +940,11 @@ def _build_export_payload(
             "serverTimestamp": utc_now_iso(),
         }
 
-    classes_txt = "\n".join(DEFECT_CATEGORIES) + "\n"
+    classes_txt = "\n".join(DATASET_CATEGORIES) + "\n"
     data_yaml = (
         "path: ./inspectai_active_learning_dataset\ntrain: images/train\nval: images/val\n"
-        f"nc: {len(DEFECT_CATEGORIES)}\nnames:\n"
-        + "\n".join(f"  {i}: {n}" for i, n in enumerate(DEFECT_CATEGORIES))
+        f"nc: {len(DATASET_CATEGORIES)}\nnames:\n"
+        + "\n".join(f"  {i}: {n}" for i, n in enumerate(DATASET_CATEGORIES))
         + "\n"
     )
     labels: Dict[str, str] = {}
@@ -1006,17 +982,18 @@ def _build_export_payload(
 
 @app.get("/api/v1/datasets/export")
 async def export_dataset_get(
+    request: Request,
     format: Literal["yolo", "coco"] = "yolo",
     includePending: bool = False,
 ) -> Dict[str, Any]:
     return _build_export_payload(
-        store.state.get("inspections", []), format, includePending
+        app.state.workspace.records(request.state.user), format, includePending
     )
 
 
 @app.post("/api/v1/datasets/export")
-async def export_dataset_post(req: DatasetExportRequest) -> Dict[str, Any]:
-    source = req.inspections if req.inspections else store.state.get("inspections", [])
+async def export_dataset_post(req: DatasetExportRequest, request: Request) -> Dict[str, Any]:
+    source = req.inspections if req.inspections else app.state.workspace.records(request.state.user)
     return _build_export_payload(source, req.format, req.includePending)
 
 

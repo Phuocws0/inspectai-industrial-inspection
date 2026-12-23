@@ -1,5 +1,17 @@
 # InspectAI — Cross-Platform AI-Powered Industrial Inspection System
-## Comprehensive Engineering & Thesis Architecture Plan
+## Kiến trúc cập nhật
+
+Luồng chính hiện dùng một FastAPI và PostgreSQL cho web/mobile, có phiên đăng nhập và RBAC server, thiết bị, nhiệm vụ, hồ sơ ký, duyệt và thông báo. Xem [WORKSPACE_GUIDE.md](WORKSPACE_GUIDE.md) và [PROJECT_PLAN.md](PROJECT_PLAN.md) để biết trạng thái đã xác minh. Node/JSON-WAL và các mô tả enterprise dưới đây là thiết kế/demo cũ; không phải bằng chứng đã hỗ trợ mọi loại máy móc hay các tích hợp ERP.
+
+```mermaid
+flowchart LR
+  WEB[Web quản lý] --> AUTH[FastAPI + phiên + quyền server]
+  MOBILE[App điện thoại] --> AUTH
+  AUTH --> DB[(PostgreSQL)]
+  AUTH --> MODEL[YOLO11 trained inference]
+```
+
+## Tài liệu thiết kế ban đầu (tham khảo)
 
 > **Platform Stack**: React Native (`0.76.6`) · Expo SDK 52 (`~52.0.25`) · Expo Router v4 · React Native Web · NativeWind v4 (`tailwindcss@3.4.17`) · TypeScript (Strict) · Lucide Icons · SVG Data Visualizations
 

@@ -19,6 +19,7 @@ import {
   X,
 } from 'lucide-react-native';
 import { useI18n } from '../../i18n/I18nProvider';
+import { TRAINED_DEFECT_LABELS, VISUAL_REVIEW_ACTION } from '../../data/trainedDefectProfiles';
 import { sanitizeBoundingBox } from '../../schemas/inspectionSchemas';
 import { useTheme } from '../../theme/ThemeProvider';
 import { RADIUS, TYPOGRAPHY } from '../../theme/tokens';
@@ -155,9 +156,12 @@ const CATEGORY_OPTIONS: SelectOption<DefectCategory>[] = [
     badge: 'ISO-13715',
     description: 'Machined bore burr, plastic tear-out, sharp ridge',
   },
+  ...Object.entries(TRAINED_DEFECT_LABELS).map(([value, label]) => ({
+    value: value as DefectCategory, label, description: 'Visual inspection finding',
+  })),
 ];
 
-const DEFAULT_ISO_BY_CATEGORY: Record<DefectCategory, string> = {
+const DEFAULT_ISO_BY_CATEGORY: Partial<Record<DefectCategory, string>> & { surface_crack: string } = {
   surface_crack: 'ISO-9001-NDT-04',
   weld_porosity: 'AWS-D1.1-6.1-POR',
   solder_bridge: 'IPC-A-610-8.3.5.7',
@@ -167,7 +171,7 @@ const DEFAULT_ISO_BY_CATEGORY: Record<DefectCategory, string> = {
   dimensional_burr: 'ISO-13715-BURR',
 };
 
-const DEFAULT_ACTION_BY_CATEGORY: Record<DefectCategory, string> = {
+const DEFAULT_ACTION_BY_CATEGORY: Partial<Record<DefectCategory, string>> = {
   surface_crack:
     'Quarantine unit under NCR and verify discontinuity depth via FPI / ultrasonic NDT.',
   weld_porosity:
@@ -324,7 +328,7 @@ export function DefectReviewPanel({
   const handleCategoryChange = (nextCategory: DefectCategory) => {
     setManualCategory(nextCategory);
     if (!isoTouched) {
-      setManualIsoCode(DEFAULT_ISO_BY_CATEGORY[nextCategory]);
+      setManualIsoCode(DEFAULT_ISO_BY_CATEGORY[nextCategory] ?? 'VISUAL-QC');
     }
   };
 
@@ -340,12 +344,12 @@ export function DefectReviewPanel({
     }
 
     const trimmedIso =
-      manualIsoCode.trim() || DEFAULT_ISO_BY_CATEGORY[manualCategory];
+      manualIsoCode.trim() || DEFAULT_ISO_BY_CATEGORY[manualCategory] || 'VISUAL-QC';
     const trimmedCause =
       manualRootCause.trim() ||
       'Manually identified by quality inspector during visual optical verification.';
     const trimmedAction =
-      manualAction.trim() || DEFAULT_ACTION_BY_CATEGORY[manualCategory];
+      manualAction.trim() || DEFAULT_ACTION_BY_CATEGORY[manualCategory] || VISUAL_REVIEW_ACTION;
 
     onAddManualDefect({
       label: trimmedLabel,

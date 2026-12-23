@@ -580,13 +580,14 @@ export default function AssetDetailScreen(): React.JSX.Element {
             {t('common.back')}
           </Button>
 
+          <Button variant="outline" size="md" onPress={()=>router.push({pathname:'/product',params:{tab:'timeline',assetId:asset.id}})}>{lang==='vi'?'Lịch sử & rủi ro':'Timeline & risk'}</Button>
           <Button
             variant="default"
             size="md"
             leftIcon={<ScanSearch size={15} color={colors.primaryForeground} />}
             onPress={() =>
               router.push({
-                pathname: '/inspect',
+                pathname: '/trained-inspection',
                 params: { assetId: asset.id },
               })
             }
@@ -810,7 +811,7 @@ export default function AssetDetailScreen(): React.JSX.Element {
                 actionLabel={t('inspect.runAiScan')}
                 onAction={() =>
                   router.push({
-                    pathname: '/inspect',
+                    pathname: '/trained-inspection',
                     params: { assetId: asset.id },
                   })
                 }

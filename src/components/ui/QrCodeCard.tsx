@@ -13,89 +13,9 @@ import { useTheme } from '../../theme/ThemeProvider';
 import { RADIUS, TYPOGRAPHY } from '../../theme/tokens';
 import { Button } from './Button';
 
-const QR_MODULES = 21;
-
-function fnv1aHash(input: string): number {
-  let hash = 0x811c9dc5;
-  for (let i = 0; i < input.length; i += 1) {
-    hash ^= input.charCodeAt(i);
-    hash = Math.imul(hash, 0x01000193);
-  }
-  return hash >>> 0;
-}
-
-function isFinderCell(row: number, col: number, startR: number, startC: number): boolean | null {
-  const dr = row - startR;
-  const dc = col - startC;
-  if (dr < -1 || dr > 7 || dc < -1 || dc > 7) return null;
-  // White 1-module quiet separator around the 7x7 finder box
-  if (dr === -1 || dr === 7 || dc === -1 || dc === 7) return false;
-  // Outer 7x7 dark border
-  if (dr === 0 || dr === 6 || dc === 0 || dc === 6) return true;
-  // Inner 3x3 dark core
-  if (dr >= 2 && dr <= 4 && dc >= 2 && dc <= 4) return true;
-  // 1-module white ring
-  return false;
-}
-
-/**
- * Deterministically builds a 21x21 QR-structured matrix with authentic
- * Finder Patterns, Separators, Timing Patterns, and hashed payload modules.
- */
-export function buildQrMatrix(payload: string): boolean[][] {
-  const seedBase = fnv1aHash(payload || 'inspectai');
-  let state = (seedBase ^ 0x9e3779b9) >>> 0;
-  if (state === 0) state = 0x243f6a88;
-
-  const nextBit = (row: number, col: number): boolean => {
-    state ^= state << 13;
-    state ^= state >>> 17;
-    state ^= state << 5;
-    const charCode =
-      payload.length > 0 ? payload.charCodeAt((row * 7 + col * 13) % payload.length) : 42;
-    return (((state >>> 0) + charCode + row * 31 + col * 17) & 1) === 1;
-  };
-
-  const grid: boolean[][] = [];
-  for (let r = 0; r < QR_MODULES; r += 1) {
-    const rowArr: boolean[] = [];
-    for (let c = 0; c < QR_MODULES; c += 1) {
-      // Top-left, Top-right, Bottom-left 7x7 finder patterns + separators
-      const tl = isFinderCell(r, c, 0, 0);
-      if (tl !== null) {
-        rowArr.push(tl);
-        continue;
-      }
-      const tr = isFinderCell(r, c, 0, QR_MODULES - 7);
-      if (tr !== null) {
-        rowArr.push(tr);
-        continue;
-      }
-      const bl = isFinderCell(r, c, QR_MODULES - 7, 0);
-      if (bl !== null) {
-        rowArr.push(bl);
-        continue;
-      }
-
-      // Alternating timing patterns (row 6 and col 6)
-      if (r === 6 || c === 6) {
-        rowArr.push((r + c) % 2 === 0);
-        continue;
-      }
-
-      // Fixed QR dark module at (13, 8)
-      if (r === 13 && c === 8) {
-        rowArr.push(true);
-        continue;
-      }
-
-      // Deterministic data & ECC modules
-      rowArr.push(nextBit(r, c));
-    }
-    grid.push(rowArr);
-  }
-  return grid;
-}
+/** QR payloads use an established encoder and can be scanned by standard readers. */
+export { encodeQrMatrix as buildQrMatrix } from '../../services/qr';
+import { encodeQrMatrix } from '../../services/qr';
 
 export interface QrCodeSvgProps {
   payload: string;
@@ -110,12 +30,14 @@ export function QrCodeSvg({
   foreground = '#09090B',
   background = '#FFFFFF',
 }: QrCodeSvgProps): React.JSX.Element {
-  const matrix = useMemo(() => buildQrMatrix(payload), [payload]);
-  const quiet = 1;
-  const totalCells = QR_MODULES + quiet * 2;
+  const matrix = useMemo(() => encodeQrMatrix(payload), [payload]);
+  const quiet = 4;
+  const totalCells = matrix.length + quiet * 2;
 
   return (
     <Svg
+      testID="qr-code"
+      accessibilityLabel={`QR code for ${payload}`}
       width={size}
       height={size}
       viewBox={`0 0 ${totalCells} ${totalCells}`}

@@ -1,3 +1,4 @@
+import { authenticatedFetch } from './workspaceApi';
 /**
  * InspectAI Multi-Pathway Visual Inspection Engine (v2.0)
  *
@@ -15,6 +16,7 @@
  */
 
 import { SAMPLE_SPECIMENS, getSpecimenById } from '../data/sampleSpecimens';
+import { TRAINED_DEFECT_LABELS, VISUAL_CAUSE_UNVERIFIED, VISUAL_REVIEW_ACTION } from '../data/trainedDefectProfiles';
 import {
   AiInferenceResponseSchema,
   clamp01,
@@ -261,6 +263,10 @@ const DEFECT_TAXONOMY: Record<DefectCategory, DefectTaxonomyProfile> = {
     recommendedAction:
       'Index worn cutting insert, deburr edge using calibrated ceramic brush, and re-verify mating tolerance.',
   },
+  ...Object.fromEntries(Object.entries(TRAINED_DEFECT_LABELS).map(([category, defaultLabel]) => [category, {
+    category: category as DefectCategory, defaultLabel, defaultSeverity: 'major',
+    isoCode: 'VISUAL-QC', rootCause: VISUAL_CAUSE_UNVERIFIED, recommendedAction: VISUAL_REVIEW_ACTION,
+  }])) as Record<keyof typeof TRAINED_DEFECT_LABELS, DefectTaxonomyProfile>,
 };
 
 const SEVERITY_ORDER: Record<DefectSeverity, number> = {
@@ -270,6 +276,9 @@ const SEVERITY_ORDER: Record<DefectSeverity, number> = {
 };
 
 function normalizeCategory(raw: unknown, fallbackLabel = '', assetType = ''): DefectCategory {
+  if (typeof raw === 'string' && Object.prototype.hasOwnProperty.call(DEFECT_TAXONOMY, raw)) {
+    return raw as DefectCategory;
+  }
   const combined = `${String(raw ?? '')} ${fallbackLabel} ${assetType}`.toLowerCase();
   if (combined.includes('crack') || combined.includes('fracture') || combined.includes('undercut') || combined.includes('fissure')) {
     return 'surface_crack';
@@ -1128,7 +1137,7 @@ async function fetchWithTimeout(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    return await fetch(url, { ...init, signal: controller.signal });
+    return await authenticatedFetch(url, { ...init, signal: controller.signal });
   } finally {
     clearTimeout(timer);
   }

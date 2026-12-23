@@ -1,3 +1,6 @@
+import { uploadInspectionBatches } from '../services/syncTransport';
+import { workspaceRequest, fetchInspectionEvidence, fetchInspectionRecords } from '../services/workspaceApi';
+import { useSession } from './SessionContext';
 /**
  * InspectAI v2.0 Persistent State Store, Offline-First Live Sync Queue,
  * RBAC Permissions, Immutable Audit Trail, Batch AQL Runs & Derived Analytics
@@ -135,6 +138,7 @@ export interface InspectionAnalytics extends DashboardMetrics {
   totalInspectedToday: number;
   avgConfidence: number;
   avgConfidencePercent: number;
+  passRateDelta7d: number | null;
   trend7Days: TrendDayEntry[];
   defectPareto: DefectParetoEntry[];
   aiHumanAgreementRate: number;
@@ -162,14 +166,17 @@ export interface InspectionStoreValue {
   syncProgress: SyncProgressState | null;
   toast: ToastMessage | null;
 
+  loadInspectionEvidence: (id: string) => Promise<void>;
+  applyWorkspaceData: (assets: IndustrialAsset[], records: InspectionRecord[], logs: AuditLogEntry[], sites?: PlantSite[], templates?: ChecklistTemplate[]) => void;
+
   // Core Actions
-  addInspection: (record: InspectionRecord) => InspectionRecord;
+  addInspection: (record: InspectionRecord) => Promise<InspectionRecord>;
   updateDefectReview: (
     inspectionId: string,
     defectId: string,
     reviewState: DefectReviewState,
     note?: string
-  ) => void;
+  ) => boolean;
   addManualDefect: (
     inspectionId: string,
     defect: Omit<DetectedDefect, 'id' | 'reviewState' | 'isManual'>
@@ -188,7 +195,7 @@ export interface InspectionStoreValue {
   addBatchRun: (batch: BatchInspectionSummary) => void;
   updateAiConfig: (partial: Partial<AiEngineConfig>) => void;
   setActiveRole: (role: UserRole) => void;
-  syncOfflineQueue: () => Promise<SyncBatchSummary>;
+  syncOfflineQueue: (forceLive?: boolean) => Promise<SyncBatchSummary>;
   clearSyncedQueue: () => void;
   resetDemoData: () => Promise<void>;
   refreshStorageStats: () => Promise<StorageUsageStats>;
@@ -246,7 +253,7 @@ export function getRolePermissions(role: UserRole): RolePermissions {
 // Persistence Keys & Helpers
 // ============================================================================
 
-const STORAGE_KEYS = {
+const BASE_STORAGE_KEYS = {
   inspections: '@inspectai:v1:inspections',
   assets: '@inspectai:v1:assets',
   checklists: '@inspectai:v1:checklists',
@@ -266,7 +273,7 @@ const INITIAL_STORAGE_STATS: StorageUsageStats = {
   itemCount: 0,
 };
 
-const CATEGORY_LABELS: Record<DefectCategory, string> = {
+const CATEGORY_LABELS: Partial<Record<DefectCategory, string>> = {
   surface_crack: 'Surface Crack',
   weld_porosity: 'Weld Porosity',
   solder_bridge: 'Solder Bridge',
@@ -360,6 +367,87 @@ function toWeekdayShort(date: Date): string {
   return names[date.getDay()] ?? 'Day';
 }
 
+export function computePassRateDelta7d(
+  records: Pick<InspectionRecord, 'createdAt' | 'status'>[],
+  nowMs = Date.now()
+): number | null {
+  const dayMs = 86_400_000;
+  const recentStart = nowMs - 7 * dayMs;
+  const prevStart = nowMs - 14 * dayMs;
+  let recentTotal = 0;
+  let recentPass = 0;
+  let prevTotal = 0;
+  let prevPass = 0;
+  for (const record of records) {
+    const ts = Date.parse(record.createdAt);
+    if (Number.isNaN(ts)) continue;
+    if (ts >= recentStart && ts <= nowMs) {
+      recentTotal += 1;
+      if (record.status === 'pass') recentPass += 1;
+    } else if (ts >= prevStart && ts < recentStart) {
+      prevTotal += 1;
+      if (record.status === 'pass') prevPass += 1;
+    }
+  }
+  if (recentTotal === 0 || prevTotal === 0) return null;
+  return round1((recentPass / recentTotal) * 100 - (prevPass / prevTotal) * 100);
+}
+
+export function mergeSummaryInspection(
+  incoming: InspectionRecord,
+  local?: InspectionRecord
+): InspectionRecord {
+  if (!incoming.evidenceOmitted) return incoming;
+  const localEvidenceById = new Map(
+    (local?.evidence ?? []).map((item) => [item.id, item])
+  );
+  const mergedEvidence = incoming.evidence?.map((item) => ({
+    ...item,
+    imageUri: item.imageUri || localEvidenceById.get(item.id)?.imageUri || '',
+  }));
+  const mergedImageUri = incoming.imageUri || local?.imageUri || '';
+  const mergedSignature = incoming.signatureDataUri || local?.signatureDataUri || '';
+  const hasAllEvidenceImages =
+    !mergedEvidence?.length || mergedEvidence.every((item) => Boolean(item.imageUri));
+  const expectsSignature = Boolean(local?.signatureDataUri || incoming.inspectionMode);
+  const hasSignature = !expectsSignature || Boolean(mergedSignature);
+  const complete = Boolean(mergedImageUri) && hasAllEvidenceImages && hasSignature;
+  return {
+    ...incoming,
+    imageUri: mergedImageUri,
+    ...(mergedSignature ? { signatureDataUri: mergedSignature } : {}),
+    ...(mergedEvidence ? { evidence: mergedEvidence } : {}),
+    evidenceOmitted: !complete,
+  };
+}
+
+export async function persistInspectionWrite(
+  storage: Pick<typeof AsyncStorage, 'setItem'>,
+  keys: { inspections: string; syncQueue: string },
+  prevInspections: InspectionRecord[],
+  nextInspections: InspectionRecord[],
+  prevQueue: SyncQueueItem[],
+  nextQueue: SyncQueueItem[] | null
+): Promise<void> {
+  const serializedInspections = JSON.stringify(nextInspections);
+  try {
+    await storage.setItem(keys.inspections, serializedInspections);
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : 'Storage write failed';
+    throw new Error(`Could not persist inspection offline (${detail}). Sync pending records or free device storage.`);
+  }
+  if (nextQueue !== null) {
+    try {
+      await storage.setItem(keys.syncQueue, JSON.stringify(nextQueue));
+    } catch (error) {
+      await storage.setItem(keys.inspections, JSON.stringify(prevInspections)).catch(() => {});
+      void prevQueue;
+      const detail = error instanceof Error ? error.message : 'Storage write failed';
+      throw new Error(`Could not persist sync queue (${detail}). Sync pending records or free device storage.`);
+    }
+  }
+}
+
 // ============================================================================
 // React Context & Provider Implementation
 // ============================================================================
@@ -371,21 +459,29 @@ export interface InspectionProviderProps {
 }
 
 export function InspectionProvider({ children }: InspectionProviderProps): React.ReactElement {
+  const session = useSession();
+  const user = session?.user;
+  const STORAGE_KEYS = useMemo(() => Object.fromEntries(Object.entries(BASE_STORAGE_KEYS).map(([key, value]) => [key, user ? `${value}:${session.base}:${user.id}` : value])) as typeof BASE_STORAGE_KEYS, [session?.base, user?.id]);
+  const liveConfig = useCallback((config: AiEngineConfig): AiEngineConfig => user ? {
+    ...config, backendUrl: session!.base, useLiveBackendSync: true,
+    inspectorName: user.name, activeRole: user.role,
+  } : config, [user, session?.base]);
   const [inspections, setInspections] = useState<InspectionRecord[]>(() =>
-    cloneValue(SEED_INSPECTIONS)
+    user ? [] : cloneValue(SEED_INSPECTIONS)
   );
-  const [assets, setAssets] = useState<IndustrialAsset[]>(() => cloneValue(SEED_ASSETS));
+  const [plants, setPlants] = useState<PlantSite[]>(() => user ? [] : cloneValue(SEED_PLANTS));
+  const [assets, setAssets] = useState<IndustrialAsset[]>(() => user ? [] : cloneValue(SEED_ASSETS));
   const [checklists, setChecklists] = useState<ChecklistTemplate[]>(() =>
     cloneValue(SEED_CHECKLISTS)
   );
   const [syncQueue, setSyncQueue] = useState<SyncQueueItem[]>(() =>
-    cloneValue(SEED_SYNC_QUEUE)
+    user ? [] : cloneValue(SEED_SYNC_QUEUE)
   );
   const [aiConfig, setAiConfig] = useState<AiEngineConfig>(() =>
-    cloneValue(DEFAULT_AI_CONFIG)
+    liveConfig(cloneValue(DEFAULT_AI_CONFIG))
   );
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>(() =>
-    cloneValue(SEED_AUDIT_LOGS)
+    user ? [] : cloneValue(SEED_AUDIT_LOGS)
   );
   const [batchRuns, setBatchRuns] = useState<BatchInspectionSummary[]>([]);
   const [storageStats, setStorageStats] = useState<StorageUsageStats>(INITIAL_STORAGE_STATS);
@@ -403,6 +499,7 @@ export function InspectionProvider({ children }: InspectionProviderProps): React
   const auditLogsRef = useRef<AuditLogEntry[]>(auditLogs);
   const syncInFlightRef = useRef(false);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const storageWarnedAtRef = useRef(0);
 
   inspectionsRef.current = inspections;
   syncQueueRef.current = syncQueue;
@@ -438,12 +535,12 @@ export function InspectionProvider({ children }: InspectionProviderProps): React
         const nextInspections = safeParseStoredArray(
           map.get(STORAGE_KEYS.inspections),
           InspectionRecordSchema,
-          cloneValue(SEED_INSPECTIONS)
+          user ? [] : cloneValue(SEED_INSPECTIONS)
         );
         const nextAssets = safeParseStoredArray(
           map.get(STORAGE_KEYS.assets),
           IndustrialAssetSchema,
-          cloneValue(SEED_ASSETS)
+          user ? [] : cloneValue(SEED_ASSETS)
         );
         const nextChecklists = safeParseChecklists(
           map.get(STORAGE_KEYS.checklists),
@@ -452,7 +549,7 @@ export function InspectionProvider({ children }: InspectionProviderProps): React
         const nextQueue = safeParseStoredArray(
           map.get(STORAGE_KEYS.syncQueue),
           SyncQueueItemSchema,
-          cloneValue(SEED_SYNC_QUEUE)
+          user ? [] : cloneValue(SEED_SYNC_QUEUE)
         );
         const nextConfig = safeParseStoredObject(
           map.get(STORAGE_KEYS.aiConfig),
@@ -462,7 +559,7 @@ export function InspectionProvider({ children }: InspectionProviderProps): React
         const nextAuditLogs = safeParseStoredArray(
           map.get(STORAGE_KEYS.auditLogs),
           AuditLogEntrySchema,
-          cloneValue(SEED_AUDIT_LOGS)
+          user ? [] : cloneValue(SEED_AUDIT_LOGS)
         );
         const nextBatchRuns = safeParseStoredArray(
           map.get(STORAGE_KEYS.batchRuns),
@@ -474,7 +571,7 @@ export function InspectionProvider({ children }: InspectionProviderProps): React
         setAssets(nextAssets);
         setChecklists(nextChecklists);
         setSyncQueue(nextQueue);
-        setAiConfig(nextConfig);
+        setAiConfig(liveConfig(nextConfig));
         setAuditLogs(nextAuditLogs);
         setBatchRuns(nextBatchRuns);
       } catch {
@@ -492,54 +589,7 @@ export function InspectionProvider({ children }: InspectionProviderProps): React
     return () => {
       cancelled = true;
     };
-  }, [refreshStorageStats]);
-
-  // Persist slices safely after initial hydration completes
-  useEffect(() => {
-    if (!hydrated) return;
-    AsyncStorage.setItem(STORAGE_KEYS.inspections, JSON.stringify(inspections))
-      .then(() => refreshStorageStats())
-      .catch(() => {});
-  }, [hydrated, inspections, refreshStorageStats]);
-
-  useEffect(() => {
-    if (!hydrated) return;
-    AsyncStorage.setItem(STORAGE_KEYS.assets, JSON.stringify(assets)).catch(() => {});
-  }, [hydrated, assets]);
-
-  useEffect(() => {
-    if (!hydrated) return;
-    AsyncStorage.setItem(STORAGE_KEYS.checklists, JSON.stringify(checklists)).catch(() => {});
-  }, [hydrated, checklists]);
-
-  useEffect(() => {
-    if (!hydrated) return;
-    AsyncStorage.setItem(STORAGE_KEYS.syncQueue, JSON.stringify(syncQueue)).catch(() => {});
-  }, [hydrated, syncQueue]);
-
-  useEffect(() => {
-    if (!hydrated) return;
-    AsyncStorage.setItem(STORAGE_KEYS.aiConfig, JSON.stringify(aiConfig)).catch(() => {});
-  }, [hydrated, aiConfig]);
-
-  useEffect(() => {
-    if (!hydrated) return;
-    AsyncStorage.setItem(STORAGE_KEYS.auditLogs, JSON.stringify(auditLogs)).catch(() => {});
-  }, [hydrated, auditLogs]);
-
-  useEffect(() => {
-    if (!hydrated) return;
-    AsyncStorage.setItem(STORAGE_KEYS.batchRuns, JSON.stringify(batchRuns)).catch(() => {});
-  }, [hydrated, batchRuns]);
-
-  // Cleanup toast timer on unmount
-  useEffect(() => {
-    return () => {
-      if (toastTimerRef.current) {
-        clearTimeout(toastTimerRef.current);
-      }
-    };
-  }, []);
+  }, [refreshStorageStats, STORAGE_KEYS, liveConfig]);
 
   const dismissToast = useCallback(() => {
     if (toastTimerRef.current) {
@@ -569,6 +619,79 @@ export function InspectionProvider({ children }: InspectionProviderProps): React
     []
   );
 
+  const reportPersistError = useCallback((slice: string, error: unknown) => {
+    const now = Date.now();
+    if (now - storageWarnedAtRef.current < 10_000) return;
+    storageWarnedAtRef.current = now;
+    const detail = error instanceof Error ? error.message : 'Storage write failed';
+    showToast(
+      `Local storage warning (${slice})`,
+      `Changes could not be saved offline: ${detail}. Sync or free space before reloading.`,
+      'warning'
+    );
+  }, [showToast]);
+
+  // Persist slices safely after initial hydration completes
+  useEffect(() => {
+    if (!hydrated) return;
+    AsyncStorage.setItem(STORAGE_KEYS.inspections, JSON.stringify(inspections))
+      .then(() => refreshStorageStats())
+      .catch((error) => reportPersistError('inspections', error));
+  }, [hydrated, inspections, refreshStorageStats, STORAGE_KEYS.inspections, reportPersistError]);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    AsyncStorage.setItem(STORAGE_KEYS.assets, JSON.stringify(assets)).catch((error) => reportPersistError('assets', error));
+  }, [hydrated, assets, STORAGE_KEYS.assets, reportPersistError]);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    AsyncStorage.setItem(STORAGE_KEYS.checklists, JSON.stringify(checklists)).catch((error) => reportPersistError('checklists', error));
+  }, [hydrated, checklists, STORAGE_KEYS.checklists, reportPersistError]);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    AsyncStorage.setItem(STORAGE_KEYS.syncQueue, JSON.stringify(syncQueue)).catch((error) => reportPersistError('sync queue', error));
+  }, [hydrated, syncQueue, STORAGE_KEYS.syncQueue, reportPersistError]);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    AsyncStorage.setItem(STORAGE_KEYS.aiConfig, JSON.stringify(aiConfig)).catch((error) => reportPersistError('settings', error));
+  }, [hydrated, aiConfig, STORAGE_KEYS.aiConfig, reportPersistError]);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    AsyncStorage.setItem(STORAGE_KEYS.auditLogs, JSON.stringify(auditLogs)).catch((error) => reportPersistError('audit logs', error));
+  }, [hydrated, auditLogs, STORAGE_KEYS.auditLogs, reportPersistError]);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    AsyncStorage.setItem(STORAGE_KEYS.batchRuns, JSON.stringify(batchRuns)).catch((error) => reportPersistError('batch runs', error));
+  }, [hydrated, batchRuns, STORAGE_KEYS.batchRuns, reportPersistError]);
+
+  // Cleanup toast timer on unmount
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) {
+        clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
+
+  const saveWorkflow = useCallback((record: InspectionRecord, patch: { ncrStatus?: NcrStatus; note?: string; capaReport?: CapaReport }) => {
+    if (!session?.user || !record.synced || !record.serverRevision) {
+      showToast('Synchronize the signed record before updating its workflow', undefined, 'warning');
+      return;
+    }
+    void workspaceRequest<{ inspection: InspectionRecord }>(session.base, `/inspections/${record.id}/workflow`, {
+      method: 'PATCH', body: JSON.stringify({ revision: record.serverRevision, ...patch }),
+    }).then((result) => {
+      const parsed = InspectionRecordSchema.parse(result.inspection);
+      setInspections((previous) => previous.map((item) => item.id === record.id ? parsed : item));
+      showToast('Inspection workflow updated', undefined, 'success');
+    }).catch((error) => showToast('Update failed', error instanceof Error ? error.message : 'Backend unavailable', 'destructive'));
+  }, [session, showToast]);
+
   // Immutable Audit Trail Helper
   const appendAuditLog = useCallback((entry: AppendAuditLogInput): AuditLogEntry => {
     const cfg = aiConfigRef.current;
@@ -590,11 +713,11 @@ export function InspectionProvider({ children }: InspectionProviderProps): React
     return nextEntry;
   }, []);
 
-  // Action 1: Add Inspection & recalculate asset metrics + offline sync queue + audit log
+  // Action 1: Add Inspection & persist durably before updating state + asset metrics + offline sync queue
   const addInspection = useCallback(
-    (record: InspectionRecord): InspectionRecord => {
+    async (record: InspectionRecord): Promise<InspectionRecord> => {
       const cfg = aiConfigRef.current;
-      const offline = cfg.offlineMode;
+      const offline = cfg.offlineMode || cfg.useLiveBackendSync || Boolean(record.inspectionMode);
       const nowIso = new Date().toISOString();
 
       const sanitizedDefects = record.defects.map((defect) => ({
@@ -607,24 +730,43 @@ export function InspectionProvider({ children }: InspectionProviderProps): React
         defects: sanitizedDefects,
         createdAt: record.createdAt || nowIso,
         signedByRole: record.signedByRole ?? cfg.activeRole,
-        scaleMmWidth: record.scaleMmWidth ?? cfg.scaleMmWidth,
+        scaleMmWidth: record.inspectionMode ? record.scaleMmWidth : record.scaleMmWidth ?? cfg.scaleMmWidth,
         synced: offline ? false : record.synced ?? true,
         syncedAt: offline ? undefined : record.syncedAt ?? nowIso,
       };
 
-      setInspections((prev) => [finalRecord, ...prev]);
+      const prevInspections = inspectionsRef.current;
+      const nextInspections = [finalRecord, ...prevInspections];
+      const prevQueue = syncQueueRef.current;
+      const needsQueue = offline || !finalRecord.synced;
+      const queueEntry: SyncQueueItem | null = needsQueue
+        ? {
+            id: `sync-${Date.now().toString(36)}-${Math.floor(Math.random() * 1000)}`,
+            inspectionId: finalRecord.id,
+            inspectionCode: finalRecord.code,
+            action: 'create_inspection',
+            createdAt: finalRecord.createdAt,
+            status: 'queued',
+            retryCount: 0,
+          }
+        : null;
+      const nextQueue = queueEntry ? [queueEntry, ...prevQueue] : null;
 
-      if (offline || !finalRecord.synced) {
-        const queueEntry: SyncQueueItem = {
-          id: `sync-${Date.now().toString(36)}-${Math.floor(Math.random() * 1000)}`,
-          inspectionId: finalRecord.id,
-          inspectionCode: finalRecord.code,
-          action: 'create_inspection',
-          createdAt: finalRecord.createdAt,
-          status: 'queued',
-          retryCount: 0,
-        };
-        setSyncQueue((prev) => [queueEntry, ...prev]);
+      await persistInspectionWrite(
+        AsyncStorage,
+        STORAGE_KEYS,
+        prevInspections,
+        nextInspections,
+        prevQueue,
+        nextQueue
+      );
+
+      inspectionsRef.current = nextInspections;
+      setInspections(nextInspections);
+
+      if (nextQueue) {
+        syncQueueRef.current = nextQueue;
+        setSyncQueue(nextQueue);
       }
 
       const activeDefects = finalRecord.defects.filter((d) => d.reviewState !== 'rejected');
@@ -678,7 +820,7 @@ export function InspectionProvider({ children }: InspectionProviderProps): React
 
       return finalRecord;
     },
-    [appendAuditLog]
+    [appendAuditLog, STORAGE_KEYS]
   );
 
   // Action 2: Human-in-the-Loop Defect Review (confirm / reject / pending override)
@@ -688,12 +830,16 @@ export function InspectionProvider({ children }: InspectionProviderProps): React
       defectId: string,
       reviewState: DefectReviewState,
       note?: string
-    ) => {
+    ): boolean => {
       const targetRecord = inspectionsRef.current.find((r) => r.id === inspectionId);
-      if (!targetRecord) return;
+      if (!targetRecord) return false;
+      if (user && targetRecord.signatureDataUri) {
+        showToast('Signed evidence is read-only. Create a new inspection for rework.', undefined, 'warning');
+        return false;
+      }
 
       const targetDefect = targetRecord.defects.find((d) => d.id === defectId);
-      if (!targetDefect) return;
+      if (!targetDefect) return false;
 
       const wasActive = targetDefect.reviewState !== 'rejected';
       const isNowActive = reviewState !== 'rejected';
@@ -745,6 +891,7 @@ export function InspectionProvider({ children }: InspectionProviderProps): React
             status: nextStatus,
             disposition: nextDisposition,
             ncrStatus: nextNcrStatus,
+            ...(aiConfigRef.current.useLiveBackendSync || aiConfigRef.current.offlineMode || record.inspectionMode ? { synced: false, syncedAt: undefined } : {}),
           };
         })
       );
@@ -789,8 +936,9 @@ export function InspectionProvider({ children }: InspectionProviderProps): React
           }`,
         });
       }
+      return true;
     },
-    [appendAuditLog]
+    [appendAuditLog, user, showToast]
   );
 
   // Action 2b: Manual Inspector Defect Override (adds manual HITL defect box)
@@ -801,6 +949,7 @@ export function InspectionProvider({ children }: InspectionProviderProps): React
     ) => {
       const targetRecord = inspectionsRef.current.find((r) => r.id === inspectionId);
       if (!targetRecord) return;
+      if (user && targetRecord.signatureDataUri) { showToast('Signed evidence is read-only. Create a new inspection for rework.', undefined, 'warning'); return; }
 
       const manualEntry: DetectedDefect = {
         ...defect,
@@ -821,6 +970,7 @@ export function InspectionProvider({ children }: InspectionProviderProps): React
             status: outcome.status,
             disposition: outcome.disposition,
             ncrStatus: record.ncrStatus ?? (outcome.status === 'pass' ? undefined : 'open'),
+            ...(aiConfigRef.current.useLiveBackendSync || aiConfigRef.current.offlineMode || record.inspectionMode ? { synced: false, syncedAt: undefined } : {}),
           };
         })
       );
@@ -855,7 +1005,7 @@ export function InspectionProvider({ children }: InspectionProviderProps): React
         summary: `Added manual ${manualEntry.severity.toUpperCase()} annotation "${manualEntry.label}" (${manualEntry.isoCode}).`,
       });
     },
-    [appendAuditLog]
+    [appendAuditLog, user, showToast]
   );
 
   // Action 2c: Interactive Bounding Box Coordinate Edit (v2.0 Pro Workbench)
@@ -863,6 +1013,7 @@ export function InspectionProvider({ children }: InspectionProviderProps): React
     (inspectionId: string, defectId: string, bbox: BoundingBox) => {
       const targetRecord = inspectionsRef.current.find((r) => r.id === inspectionId);
       if (!targetRecord) return;
+      if (user && targetRecord.signatureDataUri) { showToast('Signed evidence is read-only. Create a new inspection for rework.', undefined, 'warning'); return; }
 
       const targetDefect = targetRecord.defects.find((d) => d.id === defectId);
       if (!targetDefect) return;
@@ -877,6 +1028,7 @@ export function InspectionProvider({ children }: InspectionProviderProps): React
             defects: record.defects.map((defect) =>
               defect.id === defectId ? { ...defect, bbox: safeBox } : defect
             ),
+            ...(aiConfigRef.current.useLiveBackendSync || aiConfigRef.current.offlineMode || record.inspectionMode ? { synced: false, syncedAt: undefined } : {}),
           };
         })
       );
@@ -889,7 +1041,7 @@ export function InspectionProvider({ children }: InspectionProviderProps): React
         summary: `Adjusted bounding box for "${targetDefect.label}" to x:${(safeBox.x * 100).toFixed(1)}% y:${(safeBox.y * 100).toFixed(1)}% (${(safeBox.width * 100).toFixed(1)}%×${(safeBox.height * 100).toFixed(1)}%).`,
       });
     },
-    [appendAuditLog]
+    [appendAuditLog, user, showToast]
   );
 
   // Action 2d: Attach 5-Why / 8D CAPA Report to Inspection Record
@@ -897,6 +1049,7 @@ export function InspectionProvider({ children }: InspectionProviderProps): React
     (inspectionId: string, capa: CapaReport) => {
       const targetRecord = inspectionsRef.current.find((r) => r.id === inspectionId);
       if (!targetRecord) return;
+      if (user) { saveWorkflow(targetRecord, { capaReport: capa }); return; }
 
       setInspections((prev) =>
         prev.map((record) =>
@@ -912,7 +1065,7 @@ export function InspectionProvider({ children }: InspectionProviderProps): React
         summary: `Attached 5-Why & 8D CAPA report (${capa.isoClause}, due ${capa.targetDueDate}, source: ${capa.source}).`,
       });
     },
-    [appendAuditLog]
+    [appendAuditLog, user, saveWorkflow]
   );
 
   // Action 3: NCR Lifecycle Update (open -> in_progress -> resolved -> verified)
@@ -920,11 +1073,12 @@ export function InspectionProvider({ children }: InspectionProviderProps): React
     (inspectionId: string, ncrStatus: NcrStatus, note?: string) => {
       const targetRecord = inspectionsRef.current.find((r) => r.id === inspectionId);
       if (!targetRecord) return;
+      if (user) { saveWorkflow(targetRecord, { ncrStatus, note }); return; }
 
       const wasClosed = isNcrClosed(targetRecord.ncrStatus);
       const willBeClosed = isNcrClosed(ncrStatus);
       const activeCount = countActiveDefects(targetRecord.defects);
-      const offline = aiConfigRef.current.offlineMode;
+      const offline = aiConfigRef.current.offlineMode || aiConfigRef.current.useLiveBackendSync;
 
       setInspections((prev) =>
         prev.map((record) => {
@@ -1006,7 +1160,7 @@ export function InspectionProvider({ children }: InspectionProviderProps): React
         }`,
       });
     },
-    [appendAuditLog]
+    [appendAuditLog, user, saveWorkflow]
   );
 
   // Action 3b: Record Batch AQL Lot Inspection Summary
@@ -1030,6 +1184,7 @@ export function InspectionProvider({ children }: InspectionProviderProps): React
       const next: AiEngineConfig = {
         ...prev,
         ...partial,
+        ...(user ? { activeRole: user.role, inspectorName: user.name, backendUrl: session!.base, useLiveBackendSync: true } : {}),
       };
       if (typeof partial.confidenceThreshold === 'number') {
         next.confidenceThreshold = clamp(partial.confidenceThreshold, 0.3, 0.99);
@@ -1042,11 +1197,12 @@ export function InspectionProvider({ children }: InspectionProviderProps): React
       }
       return next;
     });
-  }, []);
+  }, [user, session?.base]);
 
   // Action 4b: Switch Active RBAC Role with Audit Log
   const setActiveRole = useCallback(
     (role: UserRole) => {
+      if (user) return;
       const previous = aiConfigRef.current.activeRole;
       if (previous === role) return;
 
@@ -1064,7 +1220,7 @@ export function InspectionProvider({ children }: InspectionProviderProps): React
         summary: `Switched active RBAC persona from "${previous}" to "${role}".`,
       });
     },
-    [appendAuditLog]
+    [appendAuditLog, user]
   );
 
   // Action 4c: Ping Live Vision & Sync Backend Health
@@ -1079,20 +1235,20 @@ export function InspectionProvider({ children }: InspectionProviderProps): React
   );
 
   // Action 5: Offline-First Batched Sync Queue Processor (Live Backend HTTP OR Local Simulation)
-  const syncOfflineQueue = useCallback(async (): Promise<SyncBatchSummary> => {
+  const syncOfflineQueue = useCallback(async (forceLive = false): Promise<SyncBatchSummary> => {
     if (syncInFlightRef.current) {
       return { syncedCount: 0, failedCount: 0 };
     }
 
     const existingQueuedIds = new Set(
       syncQueueRef.current
-        .filter((q) => q.status === 'queued' || q.status === 'failed')
+        .filter((q) => q.status === 'queued' || q.status === 'failed' || q.status === 'syncing')
         .map((q) => q.inspectionId)
     );
     const orphanUnsynced: SyncQueueItem[] = inspectionsRef.current
       .filter((insp) => !insp.synced && !existingQueuedIds.has(insp.id))
       .map((insp) => ({
-        id: `sync-auto-${insp.id}`,
+        id: `sync-auto-${insp.id}-${Date.now().toString(36)}`,
         inspectionId: insp.id,
         inspectionCode: insp.code,
         action: 'create_inspection' as const,
@@ -1102,7 +1258,7 @@ export function InspectionProvider({ children }: InspectionProviderProps): React
       }));
 
     const pendingItems = [
-      ...syncQueueRef.current.filter((q) => q.status === 'queued' || q.status === 'failed'),
+      ...syncQueueRef.current.filter((q) => q.status === 'queued' || q.status === 'failed' || q.status === 'syncing'),
       ...orphanUnsynced,
     ];
 
@@ -1110,15 +1266,17 @@ export function InspectionProvider({ children }: InspectionProviderProps): React
       setSyncQueue((prev) => [...orphanUnsynced, ...prev]);
     }
 
-    if (pendingItems.length === 0) {
+    const cfg = aiConfigRef.current;
+    const hasTrainedPending = pendingItems.some((item) => inspectionsRef.current.some((record) => record.id === item.inspectionId && record.inspectionMode));
+    const useLiveBackend = Boolean((forceLive || cfg.useLiveBackendSync || hasTrainedPending) && cfg.backendUrl?.trim());
+
+    if (pendingItems.length === 0 && !useLiveBackend) {
       return { syncedCount: 0, failedCount: 0 };
     }
 
     syncInFlightRef.current = true;
     setIsSyncing(true);
 
-    const cfg = aiConfigRef.current;
-    const useLiveBackend = Boolean(cfg.useLiveBackendSync && cfg.backendUrl?.trim());
     let syncedCount = 0;
     let failedCount = 0;
     let summaryMessage: string | undefined;
@@ -1144,49 +1302,50 @@ export function InspectionProvider({ children }: InspectionProviderProps): React
         );
 
         const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 8000);
+        const timer = setTimeout(() => controller.abort(), 180_000);
         try {
-          const res = await fetch(`${base}/api/v1/inspections/sync`, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Accept: 'application/json',
-            },
-            body: JSON.stringify({
-              inspections: recordsToUpload,
-              auditLogs: auditLogsRef.current.slice(0, 30),
-            }),
-            signal: controller.signal,
-          });
+          const payload = await uploadInspectionBatches(base, recordsToUpload, controller.signal, (sent) => setSyncProgress({ current: sent, total: pendingItems.length }));
           clearTimeout(timer);
-
-          if (!res.ok) {
-            throw new Error(`HTTP ${res.status} from ${base}/api/v1/inspections/sync`);
-          }
-
-          const payload = (await res.json()) as {
-            ok?: boolean;
-            serverTimestamp?: string;
-            syncedIds?: string[];
-          };
+          const acknowledged = new Set(payload.syncedIds);
+          const snapshots = new Map(recordsToUpload.map((record) => [record.id, record]));
+          const syncedIds = new Set(inspectionsRef.current.filter((record) =>
+            acknowledged.has(record.id) && snapshots.get(record.id) === record
+          ).map((record) => record.id));
           const syncedAt = payload.serverTimestamp || new Date().toISOString();
 
           setBackendConnected(true);
           setInspections((prev) =>
             prev.map((insp) =>
-              pendingIdSet.has(insp.id) ? { ...insp, synced: true, syncedAt } : insp
+              syncedIds.has(insp.id) ? { ...insp, synced: true, syncedAt } : insp
             )
           );
           setSyncQueue((prev) =>
             prev.map((q) =>
               pendingItems.some((p) => p.id === q.id)
-                ? { ...q, status: 'synced', lastError: undefined }
+                ? syncedIds.has(q.inspectionId)
+                  ? { ...q, status: 'synced', lastError: undefined }
+                  : { ...q, status: 'failed', retryCount: q.retryCount + 1, lastError: payload.error ?? 'Record changed or was not acknowledged by the server' }
                 : q
             )
           );
 
-          syncedCount = pendingItems.length;
-          summaryMessage = `Synced ${syncedCount} record(s) to live backend (${base}).`;
+          syncedCount = pendingItems.filter((item) => syncedIds.has(item.inspectionId)).length;
+          failedCount = pendingItems.length - syncedCount;
+          summaryMessage = `Synced ${syncedCount} record(s) to live backend (${base}). ${failedCount} pending retry.`;
+          try {
+            const records = await fetchInspectionRecords(base);
+            setInspections((prev) => {
+              const merged = new Map(prev.map((item) => [item.id, item]));
+              for (const item of records) {
+                const local = merged.get(item.id);
+                if (!local || local.synced) merged.set(item.id, mergeSummaryInspection(item, local));
+              }
+              return [...merged.values()].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+            });
+            summaryMessage += ` Downloaded ${records.length} server record(s).`;
+          } catch {
+            summaryMessage += ' Server download failed; retry to refresh history.';
+          }
         } catch (error) {
           clearTimeout(timer);
           const detail = error instanceof Error ? error.message : 'Backend unreachable';
@@ -1210,6 +1369,10 @@ export function InspectionProvider({ children }: InspectionProviderProps): React
         // Offline-first simulated batched cloud upload with per-item progress
         for (let i = 0; i < pendingItems.length; i += 1) {
           const item = pendingItems[i];
+          if (inspectionsRef.current.some((record) => record.id === item.inspectionId && record.inspectionMode)) {
+            failedCount += 1;
+            continue;
+          }
           setSyncProgress({
             current: i + 1,
             total: pendingItems.length,
@@ -1274,6 +1437,7 @@ export function InspectionProvider({ children }: InspectionProviderProps): React
 
   // Action 6: Reset Demo Data cleanly
   const resetDemoData = useCallback(async (): Promise<void> => {
+    if (user) return;
     try {
       await AsyncStorage.multiRemove(Object.values(STORAGE_KEYS));
     } catch {
@@ -1293,7 +1457,7 @@ export function InspectionProvider({ children }: InspectionProviderProps): React
       'Reset 12 inspections, 8 assets, 4 SOP checklists, 7 audit logs, and default Edge CV config.',
       'info'
     );
-  }, [refreshStorageStats, showToast]);
+  }, [refreshStorageStats, showToast, user, STORAGE_KEYS]);
 
   // Entity Lookup Selectors
   const getInspectionById = useCallback(
@@ -1312,21 +1476,45 @@ export function InspectionProvider({ children }: InspectionProviderProps): React
   );
 
   const getPlantById = useCallback(
-    (id: string) => SEED_PLANTS.find((item) => item.id === id),
-    []
+    (id: string) => plants.find((item) => item.id === id),
+    [plants]
   );
 
   const permissions = useMemo<RolePermissions>(
-    () => getRolePermissions(aiConfig.activeRole ?? 'qa_lead'),
-    [aiConfig.activeRole]
+    () => ({ ...getRolePermissions(user?.role ?? aiConfig.activeRole ?? 'qc_inspector'), ...(user ? { canResetData: false } : {}) }),
+    [aiConfig.activeRole, user]
   );
+
+  const applyWorkspaceData = useCallback((nextAssets: IndustrialAsset[], records: InspectionRecord[], logs: AuditLogEntry[], sites?: PlantSite[], templates?: ChecklistTemplate[]) => {
+    if (sites) setPlants(sites);
+    if (templates) setChecklists(templates.filter((item) => item.active !== false));
+    setAssets(nextAssets);
+    setInspections((previous) => {
+      const current = new Map(previous.map((item) => [item.id, item]));
+      const merged = new Map(records.map((record) => {
+        const old = current.get(record.id);
+        return [record.id, mergeSummaryInspection(record, old)];
+      }));
+      for (const record of previous) if (!record.synced) merged.set(record.id, record);
+      return [...merged.values()].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+    });
+    setAuditLogs(logs);
+    setBackendConnected(true);
+  }, []);
+
+  const loadInspectionEvidence = useCallback(async (id: string) => {
+    const record = await fetchInspectionEvidence(aiConfigRef.current.backendUrl, id);
+    setInspections((previous) => previous.some((item) => item.id === id) ? previous.map((item) => item.id === id ? record : item) : [record, ...previous]);
+  }, []);
 
   const value = useMemo<InspectionStoreValue>(
     () => ({
+      applyWorkspaceData,
+      loadInspectionEvidence,
+      plants,
       inspections,
       assets,
       checklists,
-      plants: SEED_PLANTS,
       specimens: SAMPLE_SPECIMENS,
       syncQueue,
       aiConfig,
@@ -1362,6 +1550,9 @@ export function InspectionProvider({ children }: InspectionProviderProps): React
       getPlantById,
     }),
     [
+      applyWorkspaceData,
+      loadInspectionEvidence,
+      plants,
       inspections,
       assets,
       checklists,
@@ -1545,7 +1736,7 @@ export function useInspectionAnalytics(plantIdOverride?: string): InspectionAnal
     const defectPareto: DefectParetoEntry[] = Array.from(paretoCounts.entries())
       .map(([category, info]) => ({
         category,
-        label: CATEGORY_LABELS[category],
+        label: CATEGORY_LABELS[category] ?? category.replace(/_/g, ' '),
         count: info.count,
         percentage:
           totalActiveDefects > 0 ? round1((info.count / totalActiveDefects) * 100) : 0,
@@ -1569,12 +1760,15 @@ export function useInspectionAnalytics(plantIdOverride?: string): InspectionAnal
           )
         : 100;
 
+    const passRateDelta7d = computePassRateDelta7d(filteredInspections, now.getTime());
+
     return {
       totalInspections,
       passCount,
       failCount,
       reviewCount,
       passRate,
+      passRateDelta7d,
       totalInspectedToday,
       openNcrCount,
       criticalDefectCount,

@@ -58,7 +58,8 @@ class ErrorCollector:
                 return
             text = msg.text or ""
             # Ignore benign browser favicon 404 warnings if no favicon is bundled
-            if "favicon.ico" in text and "404" in text:
+            location_url = (msg.location or {}).get("url", "")
+            if ("favicon.ico" in text or location_url.endswith("/favicon.ico")) and "404" in text:
                 return
             self.console_errors.append(f"[{page.url}] {text}")
 
@@ -659,7 +660,7 @@ def main() -> int:
     collector = ErrorCollector(app_origin=app_origin, backend_origin=backend_origin)
 
     with sync_playwright() as p:
-        browser = p.chromium.launch(headless=True)
+        browser = p.chromium.launch(headless=True, executable_path=os.getenv("PLAYWRIGHT_CHROMIUM_EXECUTABLE") or None)
         try:
             desktop_ctx = browser.new_context(
                 viewport={"width": 1440, "height": 900},

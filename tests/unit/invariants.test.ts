@@ -46,6 +46,8 @@ vi.mock('lucide-react-native', () => ({
   QrCode: 'QrCode',
 }));
 
+vi.mock('expo-secure-store', () => ({ getItemAsync: vi.fn(async () => null), setItemAsync: vi.fn(async () => undefined), deleteItemAsync: vi.fn(async () => undefined) }));
+
 vi.mock('@react-native-async-storage/async-storage', () => ({
   default: {
     getItem: vi.fn(async () => null),
@@ -92,7 +94,12 @@ import {
   buildInspectionHtmlReport,
   buildInspectionJsonReport,
 } from '@/services/reportExporter';
-import { getRolePermissions } from '@/store/InspectionContext';
+import {
+  computePassRateDelta7d,
+  getRolePermissions,
+  mergeSummaryInspection,
+  persistInspectionWrite,
+} from '@/store/InspectionContext';
 import type {
   AqlLevel,
   BoundingBox,
@@ -710,7 +717,7 @@ describe('4. Active Learning YOLO & COCO Export Invariants', () => {
       defaultHeight: 768,
     });
 
-    expect(dataset.categories).toHaveLength(7);
+    expect(dataset.categories).toHaveLength(ACTIVE_LEARNING_CLASSES.length);
     const validCategoryIds = new Set(dataset.categories.map((c) => c.id));
     const validImageIds = new Set(dataset.images.map((img) => img.id));
 
@@ -735,7 +742,7 @@ describe('4. Active Learning YOLO & COCO Export Invariants', () => {
       annotations: unknown[];
       categories: unknown[];
     };
-    expect(reparsed.categories).toHaveLength(7);
+    expect(reparsed.categories).toHaveLength(ACTIVE_LEARNING_CLASSES.length);
     expect(reparsed.annotations).toHaveLength(stats.exportedBoxes);
   });
 });
@@ -884,7 +891,7 @@ describe('7. i18n Translation Parity & QR Determinism', () => {
     expect(formatTranslation('vi', 'nav.pendingSync', { count: 4 })).toBe('4 chờ đồng bộ');
   });
 
-  it('buildQrMatrix is deterministic, strictly 21x21 booleans, and preserves all 3 corner finder patterns', () => {
+  it('buildQrMatrix encodes variable-sized QR symbols deterministically with valid finder patterns', () => {
     const payloads = [
       '',
       'inspectai://asset/GT-01-BLD',
@@ -898,12 +905,6 @@ describe('7. i18n Translation Parity & QR Determinism', () => {
       payloads.push(`inspectai://asset/EQ-${i}-${Math.floor(rng() * 1e9).toString(36)}`);
     }
 
-    const finderOrigins: ReadonlyArray<[number, number]> = [
-      [0, 0],
-      [0, 14],
-      [14, 0],
-    ];
-
     for (const payload of payloads) {
       const m1 = buildQrMatrix(payload);
       const m2 = buildQrMatrix(payload);
@@ -912,9 +913,11 @@ describe('7. i18n Translation Parity & QR Determinism', () => {
       expect(m1).toEqual(m2);
 
       // Strictly 21x21 boolean matrix
-      expect(m1).toHaveLength(21);
+      expect(m1.length).toBeGreaterThanOrEqual(21);
+      expect((m1.length - 21) % 4).toBe(0);
+      const finderOrigins: [number, number][] = [[0, 0], [0, m1.length - 7], [m1.length - 7, 0]];
       for (const row of m1) {
-        expect(row).toHaveLength(21);
+        expect(row).toHaveLength(m1.length);
         for (const cell of row) {
           expect(typeof cell).toBe('boolean');
         }
@@ -926,7 +929,7 @@ describe('7. i18n Translation Parity & QR Determinism', () => {
           for (let dc = -1; dc <= 7; dc += 1) {
             const r = sr + dr;
             const c = sc + dc;
-            if (r < 0 || r >= 21 || c < 0 || c >= 21) continue;
+            if (r < 0 || r >= m1.length || c < 0 || c >= m1.length) continue;
 
             if (dr === -1 || dr === 7 || dc === -1 || dc === 7) {
               expect(m1[r][c], `Separator at (${r},${c}) must be white`).toBe(false);
@@ -1004,6 +1007,19 @@ describe('8. HTML & JSON Certificate Exporter Invariants', () => {
     expect(htmlWithoutCapa).not.toMatch(/\bNaN\b/);
   });
 
+  it('does not invent millimetre measurements for uncalibrated trained inspections', () => {
+    const record: InspectionRecord = { ...SEED_INSPECTIONS[0], inspectionMode: 'surface', scaleMmWidth: undefined };
+    const report = JSON.parse(buildInspectionJsonReport(record));
+    expect(report.summary.measurementBasis).toBe('image_relative');
+    expect(report.summary.scaleMmWidth).toBeNull();
+    expect(report.metrologyMm).toBeNull();
+    expect(report.imageCoordinates).toHaveLength(record.defects.length);
+    const html = buildInspectionHtmlReport(record);
+    expect(html).toContain('Image-relative coordinates');
+    expect(html).not.toContain('Calibrated FOV: 120');
+    expect(html).not.toContain('mm²');
+  });
+
   it('never leaks undefined or NaN across every seeded inspection record (HTML & JSON)', () => {
     for (const record of SEED_INSPECTIONS) {
       const html = buildInspectionHtmlReport(record);
@@ -1048,5 +1064,154 @@ describe('8. HTML & JSON Certificate Exporter Invariants', () => {
     // Multi-byte Vietnamese UTF-8 strings have byte length > UTF-16 code unit length
     const viSample = 'Kiểm định thị giác công nghiệp';
     expect(estimateUtf8Bytes(viSample)).toBeGreaterThan(viSample.length);
+  });
+
+  it('mergeSummaryInspection preserves multi-angle evidence across refreshes and flags missing views', () => {
+    const base = SEED_INSPECTIONS[0];
+    const local = {
+      ...base,
+      imageUri: 'data:image/jpeg;base64,front-img',
+      signatureDataUri: 'data:image/svg+xml;utf8,<svg/>',
+      inspectionMode: 'surface' as const,
+      evidenceOmitted: false,
+      evidence: [
+        {
+          id: 'view-front',
+          angle: 'Front',
+          imageUri: 'data:image/jpeg;base64,front-img',
+          width: 320,
+          height: 240,
+          modelVersion: 'test',
+          inferenceMs: 10,
+          confidenceThreshold: 0.35,
+          surfaceProfile: 'steel' as const,
+          qualityNote: '',
+        },
+        {
+          id: 'view-side',
+          angle: 'Side',
+          imageUri: 'data:image/jpeg;base64,side-img',
+          width: 320,
+          height: 240,
+          modelVersion: 'test',
+          inferenceMs: 10,
+          confidenceThreshold: 0.35,
+          surfaceProfile: 'steel' as const,
+          qualityNote: '',
+        },
+      ],
+    };
+    const summary = {
+      ...local,
+      imageUri: '',
+      signatureDataUri: '',
+      evidenceOmitted: true,
+      evidence: local.evidence.map((ev) => ({ ...ev, imageUri: '' })),
+    };
+
+    const round1 = mergeSummaryInspection(summary, local);
+    const round2 = mergeSummaryInspection(summary, round1);
+    expect(round2.evidenceOmitted).toBe(false);
+    expect(round2.imageUri).toBe('data:image/jpeg;base64,front-img');
+    expect(round2.signatureDataUri).toBe('data:image/svg+xml;utf8,<svg/>');
+    expect(round2.evidence?.[0].imageUri).toBe('data:image/jpeg;base64,front-img');
+    expect(round2.evidence?.[1].imageUri).toBe('data:image/jpeg;base64,side-img');
+
+    const partialLocal = { ...local, evidence: [local.evidence[0]] };
+    const partial = mergeSummaryInspection(summary, partialLocal);
+    expect(partial.evidenceOmitted).toBe(true);
+    expect(partial.evidence?.[0].imageUri).toBe('data:image/jpeg;base64,front-img');
+    expect(partial.evidence?.[1].imageUri).toBe('');
+
+    const missingSignature = mergeSummaryInspection(summary, {
+      ...local,
+      signatureDataUri: '',
+    });
+    expect(missingSignature.evidenceOmitted).toBe(true);
+  });
+
+  it('persistInspectionWrite rejects on storage quota errors and rolls back inspections when queue write fails', async () => {
+    const store = new Map<string, string>();
+    const quotaStorage = {
+      setItem: vi.fn(async () => {
+        throw new Error('QuotaExceededError');
+      }),
+    };
+    await expect(
+      persistInspectionWrite(
+        quotaStorage,
+        { inspections: 'k_ins', syncQueue: 'k_q' },
+        [SEED_INSPECTIONS[0]],
+        [SEED_INSPECTIONS[1], SEED_INSPECTIONS[0]],
+        [],
+        [
+          {
+            id: 'q1',
+            inspectionId: SEED_INSPECTIONS[1].id,
+            inspectionCode: SEED_INSPECTIONS[1].code,
+            action: 'create_inspection',
+            createdAt: SEED_INSPECTIONS[1].createdAt,
+            status: 'queued',
+            retryCount: 0,
+          },
+        ]
+      )
+    ).rejects.toThrow(/QuotaExceededError/);
+
+    const queueFailStorage = {
+      setItem: vi.fn(async (key: string, value: string) => {
+        if (key === 'k_q' && value.includes('q1')) {
+          throw new Error('Queue write failed');
+        }
+        store.set(key, value);
+      }),
+    };
+    await expect(
+      persistInspectionWrite(
+        queueFailStorage,
+        { inspections: 'k_ins', syncQueue: 'k_q' },
+        [SEED_INSPECTIONS[0]],
+        [SEED_INSPECTIONS[1], SEED_INSPECTIONS[0]],
+        [],
+        [
+          {
+            id: 'q1',
+            inspectionId: SEED_INSPECTIONS[1].id,
+            inspectionCode: SEED_INSPECTIONS[1].code,
+            action: 'create_inspection',
+            createdAt: SEED_INSPECTIONS[1].createdAt,
+            status: 'queued',
+            retryCount: 0,
+          },
+        ]
+      )
+    ).rejects.toThrow(/Queue write failed/);
+    expect(JSON.parse(store.get('k_ins') ?? '[]')).toHaveLength(1);
+    expect(JSON.parse(store.get('k_ins') ?? '[]')[0].id).toBe(SEED_INSPECTIONS[0].id);
+  });
+
+  it('computePassRateDelta7d returns null without both periods and exact delta when both exist', () => {
+    const now = Date.parse('2026-12-22T12:00:00Z');
+    const day = 86_400_000;
+    expect(computePassRateDelta7d([], now)).toBeNull();
+    expect(
+      computePassRateDelta7d(
+        [{ createdAt: new Date(now - day).toISOString(), status: 'pass' }],
+        now
+      )
+    ).toBeNull();
+    expect(
+      computePassRateDelta7d(
+        [
+          { createdAt: new Date(now - 10 * day).toISOString(), status: 'pass' },
+          { createdAt: new Date(now - 9 * day).toISOString(), status: 'fail' },
+          { createdAt: new Date(now - 2 * day).toISOString(), status: 'pass' },
+          { createdAt: new Date(now - 1 * day).toISOString(), status: 'pass' },
+          { createdAt: new Date(now - 3 * day).toISOString(), status: 'pass' },
+          { createdAt: new Date(now - 4 * day).toISOString(), status: 'fail' },
+        ],
+        now
+      )
+    ).toBe(25);
   });
 });

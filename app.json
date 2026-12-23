@@ -39,7 +39,9 @@
         {
           "photosPermission": "Allow InspectAI to import specimen images from your photo library."
         }
-      ]
+      ],
+      "expo-secure-store",
+      "expo-notifications"
     ],
     "experiments": {
       "typedRoutes": false,

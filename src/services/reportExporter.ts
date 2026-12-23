@@ -1,3 +1,4 @@
+import { encodeQrMatrix } from './qr';
 /**
  * InspectAI Certificate & Report Exporter (v2.0)
  *
@@ -187,6 +188,18 @@ function computeDefectDimensionsMm(
   return { widthMm, heightMm, diagonalMm, areaMm2 };
 }
 
+function hasPhysicalScale(record: InspectionRecord): boolean {
+  return record.inspectionMode
+    ? Number.isFinite(record.scaleMmWidth) && (record.scaleMmWidth ?? 0) > 0
+    : true;
+}
+
+function getReportScaleMmWidth(record: InspectionRecord): number {
+  return record.scaleMmWidth && record.scaleMmWidth > 0
+    ? record.scaleMmWidth
+    : DEFAULT_SCALE_MM_WIDTH;
+}
+
 /**
  * Deterministic audit fingerprint (FNV-1a dual 32-bit hex) for traceability.
  */
@@ -223,79 +236,21 @@ function computeCertificateFingerprint(record: InspectionRecord): string {
  * from the certificate payload (100% offline, zero external URL dependencies).
  */
 function buildVerificationQrSvg(payload: string, sizePx = 88): string {
-  const grid = 21;
-  const quiet = 2;
-  const totalModules = grid + quiet * 2;
-  const cells: boolean[][] = Array.from({ length: grid }, () =>
-    Array.from({ length: grid }, () => false)
-  );
-  const reserved: boolean[][] = Array.from({ length: grid }, () =>
-    Array.from({ length: grid }, () => false)
-  );
-
-  const placeFinder = (startR: number, startC: number) => {
-    for (let r = -1; r <= 7; r += 1) {
-      for (let c = -1; c <= 7; c += 1) {
-        const rr = startR + r;
-        const cc = startC + c;
-        if (rr < 0 || rr >= grid || cc < 0 || cc >= grid) continue;
-        reserved[rr][cc] = true;
-        if (r === -1 || r === 7 || c === -1 || c === 7) {
-          cells[rr][cc] = false;
-        } else {
-          const isBorder = r === 0 || r === 6 || c === 0 || c === 6;
-          const isCenter = r >= 2 && r <= 4 && c >= 2 && c <= 4;
-          cells[rr][cc] = isBorder || isCenter;
-        }
-      }
-    }
-  };
-
-  placeFinder(0, 0);
-  placeFinder(0, grid - 7);
-  placeFinder(grid - 7, 0);
-
-  // Timing patterns
-  for (let i = 8; i < grid - 8; i += 1) {
-    reserved[6][i] = true;
-    reserved[i][6] = true;
-    cells[6][i] = i % 2 === 0;
-    cells[i][6] = i % 2 === 0;
-  }
-
-  // Deterministic PRNG seeded from payload
-  let seed = 0x811c9dc5;
-  for (let i = 0; i < payload.length; i += 1) {
-    seed ^= payload.charCodeAt(i);
-    seed = Math.imul(seed, 0x01000193);
-  }
-  const nextBit = (): boolean => {
-    seed ^= seed << 13;
-    seed ^= seed >>> 17;
-    seed ^= seed << 5;
-    return (seed & 1) === 1;
-  };
-
-  for (let r = 0; r < grid; r += 1) {
-    for (let c = 0; c < grid; c += 1) {
-      if (reserved[r][c]) continue;
-      cells[r][c] = nextBit();
-    }
-  }
-
-  const rects: string[] = [];
-  for (let r = 0; r < grid; r += 1) {
-    for (let c = 0; c < grid; c += 1) {
-      if (cells[r][c]) {
-        rects.push(`<rect x="${c + quiet}" y="${r + quiet}" width="1" height="1" fill="#09090B" />`);
-      }
-    }
-  }
-
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${sizePx}" height="${sizePx}" viewBox="0 0 ${totalModules} ${totalModules}" role="img" aria-label="Certificate Verification QR Code"><rect width="${totalModules}" height="${totalModules}" fill="#FFFFFF" rx="1.2" />${rects.join('')}</svg>`;
+  const matrix = encodeQrMatrix(payload);
+  const quiet = 4;
+  const size = matrix.length + 2 * quiet;
+  const rectangles = matrix.flatMap((row, y) => row.flatMap((dark, x) => dark
+    ? [`<rect x="${x + quiet}" y="${y + quiet}" width="1" height="1" fill="#09090B" />`]
+    : [])).join('');
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${sizePx}" height="${sizePx}" viewBox="0 0 ${size} ${size}" role="img" aria-label="Certificate Verification QR Code"><rect width="${size}" height="${size}" fill="#FFFFFF" />${rectangles}</svg>`;
 }
 
-function renderBoundingBoxOverlays(defects: DetectedDefect[], scaleMmWidth: number): string {
+
+function renderBoundingBoxOverlays(
+  defects: DetectedDefect[],
+  scaleMmWidth: number,
+  calibrated: boolean
+): string {
   if (defects.length === 0) return '';
 
   return defects
@@ -309,7 +264,10 @@ function renderBoundingBoxOverlays(defects: DetectedDefect[], scaleMmWidth: numb
       const borderStyle = isRejected ? 'dashed' : 'solid';
       const opacity = isRejected ? '0.45' : '1';
       const tagTop = top < 8 ? '2px' : '-22px';
-      const dims = computeDefectDimensionsMm(defect, scaleMmWidth);
+      const physicalDims = calibrated ? computeDefectDimensionsMm(defect, scaleMmWidth) : null;
+      const dims = physicalDims
+        ? `${physicalDims.widthMm}×${physicalDims.heightMm}mm`
+        : `${(defect.bbox.width * 100).toFixed(1)}×${(defect.bbox.height * 100).toFixed(1)}% image`;
 
       return `
         <div
@@ -328,7 +286,7 @@ function renderBoundingBoxOverlays(defects: DetectedDefect[], scaleMmWidth: numb
             class="bbox-tag"
             style="background: ${style.stroke}; top: ${tagTop};"
           >
-            #${index + 1} ${escapeHtml(defect.label)} (${formatPercent(defect.confidence)} · ${dims.widthMm}×${dims.heightMm}mm)${isRejected ? ' [REJECTED]' : ''}
+            #${index + 1} ${escapeHtml(defect.label)} (${formatPercent(defect.confidence)} · ${dims})${isRejected ? ' [REJECTED]' : ''}
           </span>
         </div>
       `;
@@ -336,7 +294,11 @@ function renderBoundingBoxOverlays(defects: DetectedDefect[], scaleMmWidth: numb
     .join('\n');
 }
 
-function renderDefectRows(defects: DetectedDefect[], scaleMmWidth: number): string {
+function renderDefectRows(
+  defects: DetectedDefect[],
+  scaleMmWidth: number,
+  calibrated: boolean
+): string {
   if (defects.length === 0) {
     return `
       <tr>
@@ -363,8 +325,9 @@ function renderDefectRows(defects: DetectedDefect[], scaleMmWidth: number): stri
           ? '#71717A'
           : '#B45309';
 
-      const dims = computeDefectDimensionsMm(defect, scaleMmWidth);
+      const dims = calibrated ? computeDefectDimensionsMm(defect, scaleMmWidth) : null;
       const coords = `x:${(defect.bbox.x * 100).toFixed(0)}% y:${(defect.bbox.y * 100).toFixed(0)}%`;
+      const imageRelativeSize = `${(defect.bbox.width * 100).toFixed(1)} × ${(defect.bbox.height * 100).toFixed(1)}% of image`;
 
       return `
         <tr>
@@ -381,8 +344,11 @@ function renderDefectRows(defects: DetectedDefect[], scaleMmWidth: number): stri
           </td>
           <td class="mono">
             <div>${formatPercent(defect.confidence)}</div>
-            <div class="cell-sub"><strong>${dims.widthMm.toFixed(1)} × ${dims.heightMm.toFixed(1)} mm</strong> (Ø ${dims.diagonalMm.toFixed(1)} mm)</div>
-            <div class="cell-sub">${coords} · ${dims.areaMm2.toFixed(1)} mm²</div>
+            ${dims
+              ? `<div class="cell-sub"><strong>${dims.widthMm.toFixed(1)} × ${dims.heightMm.toFixed(1)} mm</strong> (Ø ${dims.diagonalMm.toFixed(1)} mm)</div>
+            <div class="cell-sub">${coords} · ${dims.areaMm2.toFixed(1)} mm²</div>`
+              : `<div class="cell-sub"><strong>${imageRelativeSize}</strong></div>
+            <div class="cell-sub">${coords} · not physically calibrated</div>`}
           </td>
           <td>
             <span class="review-text" style="color:${reviewColor};">${reviewLabel}</span>
@@ -499,9 +465,8 @@ export function buildInspectionHtmlReport(record: InspectionRecord): string {
   const fingerprint = computeCertificateFingerprint(record);
   const safeImageUri = sanitizeImageUri(record.imageUri);
   const safeSignatureUri = sanitizeImageUri(record.signatureDataUri);
-  const scaleMmWidth = record.scaleMmWidth && record.scaleMmWidth > 0
-    ? record.scaleMmWidth
-    : DEFAULT_SCALE_MM_WIDTH;
+  const calibrated = hasPhysicalScale(record);
+  const scaleMmWidth = getReportScaleMmWidth(record);
   const roleKey: UserRole = record.signedByRole ?? 'qc_inspector';
   const roleStyle = ROLE_STYLES[roleKey];
 
@@ -990,9 +955,9 @@ export function buildInspectionHtmlReport(record: InspectionRecord): string {
         <div class="kpi-sub">Threshold ≥ ${formatPercent(record.confidenceThreshold)} · ${Math.round(record.inferenceMs)} ms</div>
       </div>
       <div class="kpi-box">
-        <div class="kpi-label">Optical Scale &amp; SOP</div>
+        <div class="kpi-label">${calibrated ? 'Optical Scale &amp; SOP' : 'Image Coordinates &amp; SOP'}</div>
         <div class="kpi-value">${checklistPassed} / ${checklistTotal}</div>
-        <div class="kpi-sub">FOV ${scaleMmWidth.toFixed(0)} mm · ${record.synced ? 'Cloud Synced' : 'Queued Offline'}</div>
+        <div class="kpi-sub">${calibrated ? `FOV ${scaleMmWidth.toFixed(0)} mm` : 'Image-relative · Not calibrated'} · ${record.synced ? 'Cloud Synced' : 'Queued Offline'}</div>
       </div>
     </section>
 
@@ -1027,8 +992,8 @@ export function buildInspectionHtmlReport(record: InspectionRecord): string {
           <td class="mono">${escapeHtml(record.aiModelVersion)}</td>
         </tr>
         <tr>
-          <th>Calibrated FOV Scale</th>
-          <td class="mono">${scaleMmWidth.toFixed(1)} mm × ${(scaleMmWidth * SPECIMEN_ASPECT_RATIO).toFixed(1)} mm</td>
+          <th>${calibrated ? 'Calibrated FOV Scale' : 'Measurement Basis'}</th>
+          <td class="mono">${calibrated ? `${scaleMmWidth.toFixed(1)} mm × ${(scaleMmWidth * SPECIMEN_ASPECT_RATIO).toFixed(1)} mm` : 'Image-relative coordinates · no physical scale'}</td>
           <th>Sync Traceability</th>
           <td>${record.synced ? `Synced (${escapeHtml(formatDateTime(record.syncedAt ?? record.createdAt))})` : 'Pending Offline Sync Queue'}</td>
         </tr>
@@ -1043,20 +1008,24 @@ export function buildInspectionHtmlReport(record: InspectionRecord): string {
             ? `
           <div class="specimen-stage">
             <img src="${safeImageUri}" alt="Inspected specimen for ${escapeHtml(record.assetCode)}" />
-            ${renderBoundingBoxOverlays(record.defects, scaleMmWidth)}
+            ${renderBoundingBoxOverlays(record.defects.filter(d=>d.localized!==false && (!record.evidence || d.evidenceId===record.evidence[0]?.id)), scaleMmWidth, calibrated)}
           </div>
           `
             : `<div style="padding:32px;color:#A1A1AA;">Specimen image not embedded.</div>`
         }
         <div class="specimen-caption">
-          <span>Model: ${escapeHtml(record.aiModelVersion)} · Inference: ${Math.round(record.inferenceMs)} ms · Calibrated FOV: ${scaleMmWidth.toFixed(0)} mm</span>
+          <span>Model: ${escapeHtml(record.aiModelVersion)} · Inference: ${Math.round(record.inferenceMs)} ms · ${calibrated ? `Calibrated FOV: ${scaleMmWidth.toFixed(0)} mm` : 'Image-relative coordinates · not calibrated'}</span>
           <span>Detections Overlay: ${record.defects.length} total (${activeDefects.length} active)</span>
         </div>
       </div>
+      ${(record.evidence ?? []).slice(1).map(item => `<div class="specimen-frame">
+        <div class="specimen-stage"><img src="${sanitizeImageUri(item.imageUri)}" alt="${escapeHtml(item.angle)}" />
+        ${renderBoundingBoxOverlays(record.defects.filter(d=>d.evidenceId===item.id && d.localized!==false), scaleMmWidth, false)}</div>
+        <div class="specimen-caption">${escapeHtml(item.angle)} · ${escapeHtml(item.modelVersion)}</div></div>`).join('')}
     </section>
 
     <section class="section">
-      <h2 class="section-title">3. Detected Non-Conformities, Metrology (mm) &amp; HITL Disposition</h2>
+      <h2 class="section-title">3. Detected Non-Conformities, ${calibrated ? 'Metrology (mm)' : 'Image-relative Coordinates'} &amp; HITL Disposition</h2>
       <table class="data-table">
         <thead>
           <tr>
@@ -1064,13 +1033,13 @@ export function buildInspectionHtmlReport(record: InspectionRecord): string {
             <th style="width:18%;">Defect &amp; Category</th>
             <th style="width:11%;">ISO / Standard</th>
             <th style="width:9%;">Severity</th>
-            <th style="width:17%;">Confidence &amp; Size (mm)</th>
+            <th style="width:17%;">Confidence &amp; ${calibrated ? 'Size (mm)' : 'Box in Image'}</th>
             <th style="width:13%;">Human Review</th>
             <th style="width:28%;">Root Cause &amp; Corrective Action</th>
           </tr>
         </thead>
         <tbody>
-          ${renderDefectRows(record.defects, scaleMmWidth)}
+          ${renderDefectRows(record.defects, scaleMmWidth, calibrated)}
         </tbody>
       </table>
     </section>
@@ -1151,8 +1120,8 @@ export function buildInspectionHtmlReport(record: InspectionRecord): string {
  * Builds a structured, machine-readable JSON certificate report for ERP/MES ingestion.
  */
 export function buildInspectionJsonReport(record: InspectionRecord): string {
-  const scaleMmWidth =
-    record.scaleMmWidth && record.scaleMmWidth > 0 ? record.scaleMmWidth : DEFAULT_SCALE_MM_WIDTH;
+  const calibrated = hasPhysicalScale(record);
+  const scaleMmWidth = getReportScaleMmWidth(record);
   const activeDefects = record.defects.filter((d) => d.reviewState !== 'rejected');
   const confirmedDefects = record.defects.filter((d) => d.reviewState === 'confirmed').length;
   const rejectedDefects = record.defects.filter((d) => d.reviewState === 'rejected').length;
@@ -1171,7 +1140,8 @@ export function buildInspectionJsonReport(record: InspectionRecord): string {
       signedByRole: record.signedByRole ?? 'qc_inspector',
       hasDigitalSignature: Boolean(record.signatureDataUri),
       hasCapaReport: Boolean(record.capaReport),
-      scaleMmWidth,
+      measurementBasis: calibrated ? 'physical_mm' : 'image_relative',
+      scaleMmWidth: calibrated ? scaleMmWidth : null,
       batchLotCode: record.batchLotCode ?? null,
       totalDefects: record.defects.length,
       activeDefects: activeDefects.length,
@@ -1184,10 +1154,22 @@ export function buildInspectionJsonReport(record: InspectionRecord): string {
       checklistPassed,
       checklistTotal: record.checklistResults.length,
     },
-    metrologyMm: record.defects.map((defect) => ({
+    metrologyMm: calibrated
+      ? record.defects.map((defect) => ({
+          defectId: defect.id,
+          label: defect.label,
+          ...computeDefectDimensionsMm(defect, scaleMmWidth),
+        }))
+      : null,
+    imageCoordinates: record.defects.filter(defect => defect.localized !== false).map((defect) => ({
       defectId: defect.id,
+      evidenceId: defect.evidenceId ?? null,
+      localized: defect.localized !== false,
       label: defect.label,
-      ...computeDefectDimensionsMm(defect, scaleMmWidth),
+      x: defect.bbox.x,
+      y: defect.bbox.y,
+      width: defect.bbox.width,
+      height: defect.bbox.height,
     })),
     record,
   };
@@ -1197,16 +1179,21 @@ export function buildInspectionJsonReport(record: InspectionRecord): string {
 
 function buildMobileShareTextSummary(record: InspectionRecord): string {
   const fingerprint = computeCertificateFingerprint(record);
-  const scaleMmWidth =
-    record.scaleMmWidth && record.scaleMmWidth > 0 ? record.scaleMmWidth : DEFAULT_SCALE_MM_WIDTH;
+  const calibrated = hasPhysicalScale(record);
+  const scaleMmWidth = getReportScaleMmWidth(record);
   const activeDefects = record.defects.filter((d) => d.reviewState !== 'rejected');
   const defectLines =
     activeDefects.length === 0
       ? '  - None detected'
       : activeDefects
           .map((d, i) => {
-            const dims = computeDefectDimensionsMm(d, scaleMmWidth);
-            return `  ${i + 1}. [${d.severity.toUpperCase()}] ${d.label} (${d.isoCode}) — ${formatPercent(d.confidence)} · ${dims.widthMm}x${dims.heightMm}mm (${d.reviewState})`;
+            const size = calibrated
+              ? (() => {
+                  const dims = computeDefectDimensionsMm(d, scaleMmWidth);
+                  return `${dims.widthMm}x${dims.heightMm}mm`;
+                })()
+              : `${(d.bbox.width * 100).toFixed(1)}x${(d.bbox.height * 100).toFixed(1)}% image`;
+            return `  ${i + 1}. [${d.severity.toUpperCase()}] ${d.label} (${d.isoCode}) — ${formatPercent(d.confidence)} · ${size} (${d.reviewState})`;
           })
           .join('\n');
 
@@ -1224,7 +1211,7 @@ function buildMobileShareTextSummary(record: InspectionRecord): string {
     `Plant / Line: ${record.plantName} · ${record.lineName}`,
     `Inspector: ${record.inspectorName} [${ROLE_STYLES[record.signedByRole ?? 'qc_inspector'].label}] (${record.shift} shift)`,
     `Date: ${formatDateTime(record.createdAt)}`,
-    `AI Model: ${record.aiModelVersion} (${Math.round(record.inferenceMs)} ms, conf ${formatPercent(record.overallConfidence)}, FOV ${scaleMmWidth}mm)`,
+    `AI Model: ${record.aiModelVersion} (${Math.round(record.inferenceMs)} ms, conf ${formatPercent(record.overallConfidence)}, ${calibrated ? `FOV ${scaleMmWidth}mm` : 'image-relative coordinates; not calibrated'})`,
     ``,
     `Detected Non-Conformities (${activeDefects.length} active / ${record.defects.length} total):`,
     defectLines,

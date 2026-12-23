@@ -104,7 +104,7 @@ function getLiveShiftLabel(lang: AppLanguage): string {
 function formatAiEngineLabel(provider: AiProviderMode, modelName: string): string {
   switch (provider) {
     case 'edge_local':
-      return 'Edge YOLOv11-Ind';
+      return 'Demo CV (Simulated)';
     case 'custom_yolo':
       return `Custom YOLO · ${modelName || 'Remote'}`;
     case 'gemini_vision':
@@ -615,35 +615,52 @@ export default function DashboardScreen(): React.JSX.Element {
     <StatCard
       key="pass-rate"
       title={t('dashboard.kpi.passRate')}
-      value={`${analytics.passRate}%`}
+      value={analytics.totalInspections > 0 ? `${analytics.passRate}%` : '—'}
       tone={
-        analytics.passRate >= 80
-          ? 'success'
-          : analytics.passRate >= 60
-            ? 'warning'
-            : 'destructive'
+        analytics.totalInspections === 0
+          ? 'default'
+          : analytics.passRate >= 80
+            ? 'success'
+            : analytics.passRate >= 60
+              ? 'warning'
+              : 'destructive'
       }
       icon={
         <CheckCircle2
           size={16}
           color={
-            analytics.passRate >= 80
-              ? colors.status.success.solid
-              : analytics.passRate >= 60
-                ? colors.status.warning.solid
-                : colors.status.destructive.solid
+            analytics.totalInspections === 0
+              ? colors.mutedForeground
+              : analytics.passRate >= 80
+                ? colors.status.success.solid
+                : analytics.passRate >= 60
+                  ? colors.status.warning.solid
+                  : colors.status.destructive.solid
           }
         />
       }
-      trend={{
-        value: analytics.passRate >= 70 ? '+2.4% 7d' : '-1.8% 7d',
-        direction: analytics.passRate >= 70 ? 'up' : 'down',
-        positive: analytics.passRate >= 70,
-      }}
+      trend={
+        analytics.passRateDelta7d === null
+          ? undefined
+          : {
+              value: `${analytics.passRateDelta7d > 0 ? '+' : ''}${analytics.passRateDelta7d}% 7d`,
+              direction:
+                analytics.passRateDelta7d > 0
+                  ? 'up'
+                  : analytics.passRateDelta7d < 0
+                    ? 'down'
+                    : 'neutral',
+              positive: analytics.passRateDelta7d >= 0,
+            }
+      }
       subtitle={
-        lang === 'vi'
-          ? `${analytics.passCount} đạt / ${analytics.totalInspections} lượt`
-          : `${analytics.passCount} passed of ${analytics.totalInspections}`
+        analytics.totalInspections === 0
+          ? lang === 'vi'
+            ? 'Chưa có dữ liệu'
+            : 'No data yet'
+          : lang === 'vi'
+            ? `${analytics.passCount} đạt / ${analytics.totalInspections} lượt`
+            : `${analytics.passCount} passed of ${analytics.totalInspections}`
       }
       onPress={() => router.push('/inspections')}
       style={styles.kpiFlex}
@@ -672,20 +689,22 @@ export default function DashboardScreen(): React.JSX.Element {
         />
       }
       trend={
-        analytics.openNcrCount > 0
-          ? {
-              value:
-                lang === 'vi'
-                  ? `${analytics.failCount} lỗi`
-                  : `${analytics.failCount} failed`,
-              direction: 'up',
-              positive: false,
-            }
-          : {
-              value: lang === 'vi' ? 'Ổn định' : 'Clear',
-              direction: 'neutral',
-              positive: true,
-            }
+        analytics.totalInspections === 0
+          ? undefined
+          : analytics.openNcrCount > 0
+            ? {
+                value:
+                  lang === 'vi'
+                    ? `${analytics.failCount} lỗi`
+                    : `${analytics.failCount} failed`,
+                direction: 'up',
+                positive: false,
+              }
+            : {
+                value: lang === 'vi' ? 'Ổn định' : 'Clear',
+                direction: 'neutral',
+                positive: true,
+              }
       }
       subtitle={
         lang === 'vi'
@@ -717,10 +736,10 @@ export default function DashboardScreen(): React.JSX.Element {
     />,
   ];
 
-  const aiEngineLabel = formatAiEngineLabel(
-    aiConfig.provider,
-    aiConfig.modelName
-  );
+  const aiEngineLabel =
+    backendConnected
+      ? 'Trained YOLO11'
+      : formatAiEngineLabel(aiConfig.provider, aiConfig.modelName);
 
   return (
     <AppShell
@@ -793,7 +812,7 @@ export default function DashboardScreen(): React.JSX.Element {
             variant="default"
             size="md"
             leftIcon={<Plus size={15} color={colors.primaryForeground} />}
-            onPress={() => router.push('/inspect')}
+            onPress={() => router.push('/trained-inspection')}
           >
             {t('dashboard.quickInspect')}
           </Button>
@@ -899,9 +918,11 @@ export default function DashboardScreen(): React.JSX.Element {
         ) : null}
       </View>
 
-      {/* 4 KPI StatCards (4-col on desktop, 2x2 on mobile/tablet) */}
+      {/* 4 KPI StatCards (4-col desktop, 2x2 tablet/phone, 1-col very narrow) */}
       {isDesktop ? (
         <View style={styles.kpiRow}>{kpiCards}</View>
+      ) : width < 390 ? (
+        <View style={styles.kpiStackedGrid}>{kpiCards}</View>
       ) : (
         <View style={styles.kpiStackedGrid}>
           <View style={styles.kpiRow}>{kpiCards.slice(0, 2)}</View>
@@ -1173,7 +1194,7 @@ export default function DashboardScreen(): React.JSX.Element {
                     leftIcon={<ScanSearch size={13} color={colors.foreground} />}
                     onPress={() =>
                       router.push({
-                        pathname: '/inspect',
+                        pathname: '/trained-inspection',
                         params: { plantId: plant.id },
                       })
                     }
@@ -1223,7 +1244,7 @@ export default function DashboardScreen(): React.JSX.Element {
                     : 'Capture a component frame or run an Edge AI inspection to populate live quality telemetry.'
                 }
                 actionLabel={t('dashboard.quickInspect')}
-                onAction={() => router.push('/inspect')}
+                onAction={() => router.push('/trained-inspection')}
                 compact
                 bordered={false}
               />
