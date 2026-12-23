@@ -107,7 +107,8 @@ class TrainedInspectionTests(unittest.TestCase):
             self.skipTest("Real local checkpoint and test image required")
         uri = "data:image/jpeg;base64," + base64.b64encode(source.read_bytes()).decode()
         result = trained_predict(TrainedRequest(mode="surface", image_uri=uri, confidence_threshold=0.35))
-        self.assertEqual(result["modelVersion"], "InspectAI-YOLO11/surface")
+        expected = "InspectAI-YOLO11/surface_steel_wbf3" if (WEIGHTS / "surface_steel_highres" / "yolo11s_512_best.pt").is_file() else "InspectAI-YOLO11/surface"
+        self.assertEqual(result["modelVersion"], expected)
         self.assertTrue(any(finding["className"] == "surface_scratch" for finding in result["findings"]))
         self.assertTrue(all(finding["source"] == "trained_model" for finding in result["findings"]))
 

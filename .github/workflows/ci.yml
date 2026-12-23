@@ -38,4 +38,4 @@ jobs:
       - run: pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
       - run: pip install -r backend/fastapi_yolo/requirements-dev.txt
       - run: python tests/run_workspace_api.py
-      - run: python -m unittest tests/unit/training_serialization_test.py tests/unit/surface_regression_test.py tests/unit/specialist_packaging_test.py tests/unit/trained_vision_test.py -v
+      - run: python -m unittest tests/unit/training_serialization_test.py tests/unit/surface_regression_test.py tests/unit/specialist_packaging_test.py tests/unit/trained_vision_test.py tests/unit/highres_and_patchcore_test.py tests/unit/patchcore_and_wbf_serving_test.py -v

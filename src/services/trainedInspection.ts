@@ -33,9 +33,42 @@ const ResponseSchema = z.object({
   checks: z.array(z.object({ component: z.string(), expected: z.number(), observed: z.number(), passed: z.boolean(), region: RegionSchema.nullable() })),
   recommendedStatus: z.enum(['review', 'no_findings']),
   quality: z.object({sharpness:z.number(),brightness:z.number(),clippedHighlights:z.number(),warnings:z.array(z.string())}).optional(),
+  category: z.string().optional(),
+  label: z.string().optional(),
+  anomalyScore: z.number().optional(),
+  threshold: z.number().optional(),
+  thresholdCalibrated: z.number().optional(),
+  thresholdMultiplier: z.number().optional(),
+  isAnomaly: z.boolean().optional(),
+  heatmapOverlayUri: z.string().optional(),
 });
 export type TrainedResult = z.infer<typeof ResponseSchema>;
 export type TrainedFinding = z.infer<typeof FindingSchema>;
+
+const PatchCoreCategorySchema = z.object({
+  category: z.string(),
+  label: z.string(),
+  dataset: z.string(),
+  domain: z.enum(['electrical', 'structure']),
+  defectClass: z.enum(DEFECT_CATEGORIES),
+  ready: z.boolean(),
+  thresholdCalibrated: z.number(),
+  imageAuroc: z.number().nullable(),
+  imageAp: z.number().nullable(),
+  pixelAuroc: z.number().nullable(),
+  calibratedTpr: z.number().nullable(),
+  calibratedFpr: z.number().nullable(),
+  oracleF1: z.number().nullable(),
+  bankSize: z.number().nullable(),
+  samplesCount: z.number(),
+});
+export type PatchCoreCategory = z.infer<typeof PatchCoreCategorySchema>;
+
+const PatchCoreCategoriesResponseSchema = z.object({ ok: z.literal(true), categories: z.array(PatchCoreCategorySchema) });
+const PatchCoreSamplesSchema = z.object({
+  samples: z.array(z.object({ name: z.string(), path: z.string(), kind: z.enum(['good', 'anomaly']) })),
+});
+export type PatchCoreSample = z.infer<typeof PatchCoreSamplesSchema>['samples'][number];
 
 const ModelsSchema = z.object({ models: z.array(z.object({ mode: ModeSchema, ready: z.boolean(), domain: z.string(), classes: z.array(z.string()), metrics: z.object({ precision: z.number(), recall: z.number(), map50: z.number(), map50_95: z.number(), experimental: z.boolean().optional(), evaluation_scope: z.string().optional() }).nullable() })) });
 export type TrainedModel = z.infer<typeof ModelsSchema>['models'][number];
@@ -69,7 +102,7 @@ export async function loadTrainedSamples(base: string, mode: TrainedInspectionMo
   return SamplesSchema.parse(await requestJson(base, `/api/v1/trained/samples/${mode}?surface_profile=${surfaceProfile}`)).samples;
 }
 
-export async function sampleDataUri(base: string, sample: TrainedSample): Promise<string> {
+export async function sampleDataUri(base: string, sample: { path: string }): Promise<string> {
   const response = await authenticatedFetch(endpoint(base, sample.path));
   if (!response.ok) throw new Error('Sample image unavailable.');
   const blob = await response.blob();
@@ -105,4 +138,33 @@ export function findingBoundingBox(finding: TrainedFinding) {
 export async function inspectPhotoQuality(base: string, imageUri: string): Promise<ImageQuality> {
   return z.object({ sharpness: z.number(), brightness: z.number(), clippedHighlights: z.number(), warnings: z.array(z.string()) })
     .parse(await requestJson(base, '/api/v1/trained/quality', { method: 'POST', body: JSON.stringify({ image_uri: imageUri }) }));
+}
+
+export async function loadPatchCoreCategories(base: string, domain: 'electrical' | 'structure'): Promise<PatchCoreCategory[]> {
+  return PatchCoreCategoriesResponseSchema.parse(
+    await requestJson(base, `/api/v1/trained/patchcore/categories?domain=${domain}`)
+  ).categories;
+}
+
+export async function loadPatchCoreSamples(base: string, category: string): Promise<PatchCoreSample[]> {
+  return PatchCoreSamplesSchema.parse(
+    await requestJson(base, `/api/v1/trained/patchcore/samples/${encodeURIComponent(category)}`)
+  ).samples;
+}
+
+export async function runPatchCoreInspection(
+  base: string,
+  category: string,
+  imageUri: string,
+  thresholdMultiplier = 1.0,
+): Promise<TrainedResult> {
+  const payload = await requestJson(base, '/api/v1/trained/patchcore/predict', {
+    method: 'POST',
+    body: JSON.stringify({
+      category,
+      image_uri: imageUri,
+      threshold_multiplier: thresholdMultiplier,
+    }),
+  });
+  return ResponseSchema.parse(payload);
 }

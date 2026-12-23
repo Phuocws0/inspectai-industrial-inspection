@@ -11,7 +11,7 @@ import { LiveCameraModal } from '@/components/inspection/LiveCameraModal';
 import { Alert, Badge, Button, Card, CardContent, CardHeader, CardTitle, Dialog, Input, Select, SignaturePad, Switch } from '@/components/ui';
 import { VISUAL_CAUSE_UNVERIFIED, VISUAL_REVIEW_ACTION } from '@/data/trainedDefectProfiles';
 import { useI18n } from '@/i18n/I18nProvider';
-import { ComponentClasses, TemplateSchema, findingBoundingBox, inspectPhotoQuality, loadTrainedModels, loadTrainedSamples, prepareInspectionImage, runTrainedInspection, sampleDataUri, type AssemblyTemplate, type ComponentRule, type SurfaceProfile, type TrainedModel, type TrainedResult, type TrainedSample } from '@/services/trainedInspection';
+import { ComponentClasses, TemplateSchema, findingBoundingBox, inspectPhotoQuality, loadPatchCoreCategories, loadPatchCoreSamples, loadTrainedModels, loadTrainedSamples, prepareInspectionImage, runPatchCoreInspection, runTrainedInspection, sampleDataUri, type AssemblyTemplate, type ComponentRule, type PatchCoreCategory, type PatchCoreSample, type SurfaceProfile, type TrainedModel, type TrainedResult, type TrainedSample } from '@/services/trainedInspection';
 import { useInspectionStore } from '@/store/InspectionContext';
 import { useTheme } from '@/theme/ThemeProvider';
 import { TYPOGRAPHY } from '@/theme/tokens';
@@ -82,6 +82,12 @@ export default function TrainedInspectionScreen() {
   const [frameWidth, setFrameWidth] = useState(0);
   const [models, setModels] = useState<TrainedModel[]>([]);
   const [samples, setSamples] = useState<TrainedSample[]>([]);
+  const [engine, setEngine] = useState<'yolo' | 'patchcore'>('yolo');
+  const [patchCoreCategories, setPatchCoreCategories] = useState<PatchCoreCategory[]>([]);
+  const [patchCoreCategory, setPatchCoreCategory] = useState<string>('');
+  const [patchCoreSamples, setPatchCoreSamples] = useState<PatchCoreSample[]>([]);
+  const [sensitivity, setSensitivity] = useState<'sensitive' | 'balanced' | 'strict'>('balanced');
+  const [showHeatmap, setShowHeatmap] = useState(true);
   const [template, setTemplate] = useState<AssemblyTemplate>(DEFAULT_TEMPLATE);
   const [templateLoaded, setTemplateLoaded] = useState(false);
   const [assetId, setAssetId] = useState(params.assetId ?? assets[0]?.id);
@@ -92,13 +98,23 @@ export default function TrainedInspectionScreen() {
   const [error, setError] = useState('');
   const [confidenceText, setConfidenceText] = useState('35');
   const [configExpanded, setConfigExpanded] = useState(false);
-  const [pendingSwitch, setPendingSwitch] = useState<{ kind: 'mode'; next: TrainedInspectionMode } | { kind: 'profile'; next: SurfaceProfile } | null>(null);
+  const [pendingSwitch, setPendingSwitch] = useState<
+    | { kind: 'mode'; next: TrainedInspectionMode }
+    | { kind: 'profile'; next: SurfaceProfile }
+    | { kind: 'engine'; next: 'yolo' | 'patchcore' }
+    | { kind: 'category'; next: string }
+    | null
+  >(null);
   const lastTaskId = useRef<string | undefined>(undefined);
   const revision = useRef(0);
   const modelRequest = useRef(0);
   const photoRequest = useRef(0);
   const saved = useRef(false);
   const backend = aiConfig.backendUrl;
+  const supportsPatchCore = mode === 'electrical' || mode === 'structure';
+  const isPatchCore = supportsPatchCore && engine === 'patchcore';
+  const selectedPatchCore = patchCoreCategories.find((item) => item.category === patchCoreCategory);
+  const sensitivityMultiplier = sensitivity === 'sensitive' ? 0.85 : sensitivity === 'strict' ? 1.15 : 1.0;
   const selectedModel = models.find((model) => model.mode === mode);
   const confidence = Number(confidenceText) / 100;
 
@@ -158,10 +174,41 @@ export default function TrainedInspectionScreen() {
     return () => { current = false; };
   }, [backend, mode, surfaceProfile]);
 
+  useEffect(() => {
+    let current = true;
+    if (mode !== 'electrical' && mode !== 'structure') {
+      setPatchCoreCategories([]);
+      setPatchCoreCategory('');
+      setPatchCoreSamples([]);
+      return;
+    }
+    void loadPatchCoreCategories(backend, mode).then((items) => {
+      if (!current) return;
+      setPatchCoreCategories(items);
+      setPatchCoreCategory((prev) => items.some((item) => item.category === prev) ? prev : (items[0]?.category ?? ''));
+    }).catch(() => {
+      if (!current) return;
+      setPatchCoreCategories([]);
+      setPatchCoreCategory('');
+    });
+    return () => { current = false; };
+  }, [backend, mode]);
+
+  useEffect(() => {
+    let current = true;
+    setPatchCoreSamples([]);
+    if (!isPatchCore || !patchCoreCategory) return;
+    void loadPatchCoreSamples(backend, patchCoreCategory).then((items) => {
+      if (current) setPatchCoreSamples(items);
+    }).catch(() => {});
+    return () => { current = false; };
+  }, [backend, isPatchCore, patchCoreCategory]);
+
   const hasUnsavedWork = drafts.some((item) => Boolean(item.photo || item.result || item.manual.length || Object.keys(item.edits).length)) || Boolean(signature);
 
   const applyModeChange = (next: TrainedInspectionMode) => {
     clearResult(); setDrafts([newDraft('Front')]); setActive(0); setMode(next);
+    if (next !== 'electrical' && next !== 'structure') setEngine('yolo');
   };
 
   const applyProfileChange = (next: SurfaceProfile) => {
@@ -169,6 +216,19 @@ export default function TrainedInspectionScreen() {
     clearResult(); setModels([]); setSamples([]);
     setDrafts((previous) => previous.map((item) => item.sample ? { ...item, photo: null, sample: undefined, quality: undefined, qualityNote: '' } : item));
     setSurfaceProfile(next);
+  };
+
+  const applyEngineChange = (next: 'yolo' | 'patchcore') => {
+    clearResult();
+    setDrafts((previous) => previous.map((item) => item.sample ? { ...item, photo: null, sample: undefined, quality: undefined, qualityNote: '' } : item));
+    setEngine(next);
+    setShowHeatmap(true);
+  };
+
+  const applyCategoryChange = (next: string) => {
+    clearResult();
+    setDrafts((previous) => previous.map((item) => item.sample ? { ...item, photo: null, sample: undefined, quality: undefined, qualityNote: '' } : item));
+    setPatchCoreCategory(next);
   };
 
   const changeMode = (next: TrainedInspectionMode) => {
@@ -181,6 +241,18 @@ export default function TrainedInspectionScreen() {
     if (next === surfaceProfile) return;
     if (hasUnsavedWork && !recordId) { setPendingSwitch({ kind: 'profile', next }); return; }
     applyProfileChange(next);
+  };
+
+  const changeEngine = (next: 'yolo' | 'patchcore') => {
+    if (next === engine) return;
+    if (hasUnsavedWork && !recordId) { setPendingSwitch({ kind: 'engine', next }); return; }
+    applyEngineChange(next);
+  };
+
+  const changePatchCoreCategory = (next: string) => {
+    if (next === patchCoreCategory) return;
+    if (hasUnsavedWork && !recordId) { setPendingSwitch({ kind: 'category', next }); return; }
+    applyCategoryChange(next);
   };
 
   const synchronize = async () => {
@@ -239,7 +311,7 @@ export default function TrainedInspectionScreen() {
     } catch (e) { setError(e instanceof Error ? e.message : 'Photo picker failed'); }
   };
 
-  const openSample = async (sample: TrainedSample) => {
+  const openSample = async (sample: { name: string; path: string }) => {
     const requestToken = ++photoRequest.current;
     setBusy(true);
     setError('');
@@ -261,7 +333,23 @@ export default function TrainedInspectionScreen() {
   };
 
   const scan = async () => {
-    if (!photo || !Number.isFinite(confidence) || confidence < 0.05 || confidence > 0.95) return;
+    if (!photo) return;
+    if (isPatchCore) {
+      if (!patchCoreCategory) return;
+      clearResult(false); setBusy(true);
+      const token = revision.current;
+      try {
+        const output = await runPatchCoreInspection(backend, patchCoreCategory, photo.uri, sensitivityMultiplier);
+        if (token !== revision.current) return;
+        setError(''); setShowHeatmap(true);
+        updateDraft((previous) => ({ result: output, reviews: output.findings.map(() => 'pending'), quality: output.quality ?? previous.quality }));
+        updateAiConfig({ useLiveBackendSync: true });
+      } catch (e) {
+        if (token === revision.current) setError(e instanceof Error ? e.message : 'PatchCore inference failed');
+      } finally { setBusy(false); }
+      return;
+    }
+    if (!Number.isFinite(confidence) || confidence < 0.05 || confidence > 0.95) return;
     clearResult(false); setBusy(true);
     const token = revision.current;
     try {
@@ -334,7 +422,7 @@ export default function TrainedInspectionScreen() {
       inferenceMs: evidence.reduce((sum, item) => sum + item.inferenceMs, 0), confidenceThreshold: confidence,
       overallConfidence: modelConfidences.length ? modelConfidences.reduce((sum, value) => sum + value, 0) / modelConfidences.length : 0,
       defects, checklistResults: [{ id: 'visual-verified', code: 'VIS-01', title: 'Image and AI findings independently reviewed', standard: 'QC verification', required: true, passed: true }, ...(task?.checklistItems.map((item) => ({ ...item, passed: checklistAnswers[item.id] === true })) ?? [])],
-      summaryNote: `${drafts.length} views, ${findings.length} QC-confirmed findings. ${drafts.map((item) => item.result!.checks.length ? item.angle + ': ' + item.result!.checks.map((check) => `${check.component} ${check.observed}/${check.expected}`).join(', ') : '').filter(Boolean).join('; ')} No physical dimensions inferred without calibration.`,
+      summaryNote: `${drafts.length} views, ${findings.length} QC-confirmed findings. ${drafts.map((item) => item.result!.anomalyScore !== undefined && item.result!.threshold !== undefined ? `${item.angle}: PatchCore score ${item.result!.anomalyScore.toFixed(3)} / threshold ${item.result!.threshold.toFixed(3)}` : item.result!.checks.length ? item.angle + ': ' + item.result!.checks.map((check) => `${check.component} ${check.observed}/${check.expected}`).join(', ') : '').filter(Boolean).join('; ')} No physical dimensions inferred without calibration.`,
       ...(task ? { taskId: task.id, taskRevision: task.revision, checklistVersion: task.checklistVersion } : {}),
       ...(mode === 'assembly' ? { assemblyTemplate: template } : {}),
       synced: false, signatureDataUri: signature, signedByRole: aiConfig.activeRole, inspectionMode: mode,
@@ -370,20 +458,43 @@ export default function TrainedInspectionScreen() {
         const configCollapsed = Boolean(task && width < 1000 && !configExpanded);
         return (
           <Card><CardHeader right={task && width < 1000 ? <Button size="sm" variant="outline" onPress={() => setConfigExpanded((prev) => !prev)}>{configCollapsed ? (vi ? 'Chi tiết' : 'Details') : (vi ? 'Thu gọn' : 'Collapse')}</Button> : undefined}><CardTitle>{vi ? 'Chế độ kiểm định' : 'Inspection mode'}</CardTitle></CardHeader><CardContent style={styles.stack}>
-            <View style={styles.row}><Badge variant={selectedModel?.ready ? 'success' : 'warning'}>{selectedModel?.ready ? (vi ? 'Model sẵn sàng' : 'Model ready') : (vi ? 'Chưa có model' : 'Model unavailable')}</Badge><Badge variant="secondary">{vi ? (MODES.find((item) => item.value === mode)?.vi ?? mode) : (MODES.find((item) => item.value === mode)?.en ?? mode)}</Badge>{configCollapsed && <Text style={{ color: colors.mutedForeground }}>{confidenceText}%</Text>}</View>
+            <View style={styles.row}><Badge variant={(isPatchCore ? selectedPatchCore?.ready : selectedModel?.ready) ? 'success' : 'warning'}>{(isPatchCore ? selectedPatchCore?.ready : selectedModel?.ready) ? (vi ? 'Model sẵn sàng' : 'Model ready') : (vi ? 'Chưa có model' : 'Model unavailable')}</Badge><Badge variant="secondary">{vi ? (MODES.find((item) => item.value === mode)?.vi ?? mode) : (MODES.find((item) => item.value === mode)?.en ?? mode)}</Badge>{isPatchCore && <Badge variant="success">PatchCore</Badge>}{configCollapsed && <Text style={{ color: colors.mutedForeground }}>{isPatchCore ? selectedPatchCore?.label : `${confidenceText}%`}</Text>}</View>
             {mode === 'surface' && <Select label={vi ? 'Loại bề mặt' : 'Surface type'} testID="trained-surface-profile" value={surfaceProfile} options={[
-              { value: 'steel', label: vi ? 'Thép cán (NEU-DET)' : 'Rolled steel (NEU-DET)' },
+              { value: 'steel', label: vi ? 'Thép cán (NEU-DET · WBF3)' : 'Rolled steel (NEU-DET · WBF3)' },
               { value: 'expanded', label: vi ? 'Nhôm / kim loại mở rộng (thử nghiệm)' : 'Aluminum / expanded metals (experimental)' },
             ]} disabled={busy} onValueChange={changeProfile} />}
+            {supportsPatchCore && patchCoreCategories.length > 0 && (
+              <View style={styles.row}>
+                <Button testID="engine-yolo" size="sm" variant={engine === 'yolo' ? 'default' : 'outline'} disabled={busy} onPress={() => changeEngine('yolo')}>{vi ? 'YOLO11 (tổng quát)' : 'YOLO11 (general)'}</Button>
+                <Button testID="engine-patchcore" size="sm" variant={engine === 'patchcore' ? 'default' : 'outline'} disabled={busy} onPress={() => changeEngine('patchcore')}>{vi ? 'PatchCore (dây chuyền cố định)' : 'PatchCore (fixed product line)'}</Button>
+              </View>
+            )}
+            {isPatchCore && selectedPatchCore && (
+              <View style={styles.stack}>
+                <Select testID="patchcore-category" label={vi ? 'Loại sản phẩm chuẩn' : 'Reference product line'} value={patchCoreCategory} options={patchCoreCategories.map((item) => ({
+                  value: item.category,
+                  label: `${item.label}${item.imageAuroc !== null ? ` · AUROC ${(item.imageAuroc * 100).toFixed(1)}%` : ''}`,
+                }))} disabled={busy} onValueChange={changePatchCoreCategory} />
+                <Select testID="patchcore-sensitivity" label={vi ? 'Độ nhạy phát hiện' : 'Anomaly sensitivity'} value={sensitivity} options={[
+                  { value: 'sensitive', label: vi ? `Nhạy cao (0.85× ngưỡng = ${(selectedPatchCore.thresholdCalibrated * 0.85).toFixed(2)})` : `Sensitive (0.85× threshold = ${(selectedPatchCore.thresholdCalibrated * 0.85).toFixed(2)})` },
+                  { value: 'balanced', label: vi ? `Chuẩn hiệu chỉnh (1.00× ngưỡng = ${selectedPatchCore.thresholdCalibrated.toFixed(2)})` : `Calibrated (1.00× threshold = ${selectedPatchCore.thresholdCalibrated.toFixed(2)})` },
+                  { value: 'strict', label: vi ? `Chặt / ít báo giả (1.15× ngưỡng = ${(selectedPatchCore.thresholdCalibrated * 1.15).toFixed(2)})` : `Strict / low FP (1.15× threshold = ${(selectedPatchCore.thresholdCalibrated * 1.15).toFixed(2)})` },
+                ]} disabled={busy} onValueChange={(next) => { clearResult(false); setSensitivity(next); }} />
+                <Text style={{ color: colors.mutedForeground }}>
+                  {`Image AUROC ${selectedPatchCore.imageAuroc !== null ? (selectedPatchCore.imageAuroc * 100).toFixed(1) : '—'}% · Pixel AUROC ${selectedPatchCore.pixelAuroc !== null ? (selectedPatchCore.pixelAuroc * 100).toFixed(1) : '—'}% · Calibrated TPR ${selectedPatchCore.calibratedTpr !== null ? (selectedPatchCore.calibratedTpr * 100).toFixed(1) : '—'}% / FPR ${selectedPatchCore.calibratedFpr !== null ? (selectedPatchCore.calibratedFpr * 100).toFixed(1) : '—'}%`}
+                </Text>
+                <Alert variant="info" title={vi ? 'So sánh theo hàng chuẩn cố định' : 'Fixed product-line comparison'} description={vi ? 'Chỉ đưa ảnh cùng loại sản phẩm đã chọn. Vùng tô đỏ là khu vực khác với tập ảnh hàng chuẩn không lỗi.' : 'Use photos matching the selected product line. Highlighted heatmap regions differ from the normal reference set.'} />
+              </View>
+            )}
             {!configCollapsed && <>
               <View style={styles.row}>{MODES.map((item) => <Button key={item.value} variant={item.value === mode ? 'default' : 'outline'} disabled={busy || Boolean(task)} onPress={() => changeMode(item.value)}>{vi ? item.vi : item.en}</Button>)}</View>
-              <View style={styles.row}><Text style={{ ...TYPOGRAPHY.bodySm, color: colors.mutedForeground }}>{selectedModel?.domain ?? backend}</Text><Button variant="outline" size="sm" onPress={refreshModels} leftIcon={<RefreshCw size={14} color={colors.foreground} />}>{vi ? 'Kiểm tra kết nối' : 'Refresh models'}</Button><Button variant="outline" size="sm" loading={isSyncing} onPress={synchronize}>{vi ? 'Đồng bộ lịch sử' : 'Sync inspection history'}</Button></View>
-              {selectedModel?.metrics?.evaluation_scope && <Text style={{ color: colors.mutedForeground }}>{selectedModel.metrics.evaluation_scope}</Text>}
-              {selectedModel?.metrics && <Text style={{ color: colors.mutedForeground }}>Held-out test: mAP50 {(selectedModel.metrics.map50 * 100).toFixed(1)}% · Precision {(selectedModel.metrics.precision * 100).toFixed(1)}% · Recall {(selectedModel.metrics.recall * 100).toFixed(1)}%</Text>}
-              <Input label={vi ? 'Ngưỡng confidence (%)' : 'Confidence threshold (%)'} keyboardType="number-pad" value={confidenceText} onChangeText={(text) => { clearResult(); setConfidenceText(text); }} disabled={busy || Boolean(task)} />
+              <View style={styles.row}><Text style={{ ...TYPOGRAPHY.bodySm, color: colors.mutedForeground }}>{isPatchCore ? `PatchCore WideResNet50-2 · ${selectedPatchCore?.label ?? ''}` : (selectedModel?.domain ?? backend)}</Text><Button variant="outline" size="sm" onPress={refreshModels} leftIcon={<RefreshCw size={14} color={colors.foreground} />}>{vi ? 'Kiểm tra kết nối' : 'Refresh models'}</Button><Button variant="outline" size="sm" loading={isSyncing} onPress={synchronize}>{vi ? 'Đồng bộ lịch sử' : 'Sync inspection history'}</Button></View>
+              {!isPatchCore && selectedModel?.metrics?.evaluation_scope && <Text style={{ color: colors.mutedForeground }}>{selectedModel.metrics.evaluation_scope}</Text>}
+              {!isPatchCore && selectedModel?.metrics && <Text style={{ color: colors.mutedForeground }}>Held-out test: mAP50 {(selectedModel.metrics.map50 * 100).toFixed(1)}% · Precision {(selectedModel.metrics.precision * 100).toFixed(1)}% · Recall {(selectedModel.metrics.recall * 100).toFixed(1)}%</Text>}
+              {!isPatchCore && <Input label={vi ? 'Ngưỡng confidence (%)' : 'Confidence threshold (%)'} keyboardType="number-pad" value={confidenceText} onChangeText={(text) => { clearResult(); setConfidenceText(text); }} disabled={busy || Boolean(task)} />}
               <Select label={vi ? 'Thiết bị' : 'Asset'} options={assets.map((asset) => ({ value: asset.id, label: `${asset.code} · ${asset.name}` }))} value={assetId} onValueChange={(next) => { clearResult(); setAssetId(next); }} disabled={busy || Boolean(task)} />
             </>}
-            {selectedModel?.metrics && (selectedModel.metrics.experimental || selectedModel.metrics.map50 < 0.5) && <Alert variant="warning" title={vi ? 'Model thử nghiệm · cần QC xác nhận' : 'Experimental model · QC review required'} description={vi ? 'Kết quả là gợi ý nghiên cứu. Hiệu năng thay đổi theo vật liệu và loại chi tiết. Cần kiểm tra thủ công từng ảnh.' : 'Treat findings as research cues. Performance varies by material and part type. Inspect each image manually.'} />}
+            {!isPatchCore && selectedModel?.metrics && (selectedModel.metrics.experimental || selectedModel.metrics.map50 < 0.5) && <Alert variant="warning" title={vi ? 'Model thử nghiệm · cần QC xác nhận' : 'Experimental model · QC review required'} description={vi ? 'Kết quả là gợi ý nghiên cứu. Hiệu năng thay đổi theo vật liệu và loại chi tiết. Cần kiểm tra thủ công từng ảnh.' : 'Treat findings as research cues. Performance varies by material and part type. Inspect each image manually.'} />}
           </CardContent></Card>
         );
       })()}
@@ -423,30 +534,46 @@ export default function TrainedInspectionScreen() {
       </CardContent></Card>}
       <View style={[styles.columns, { flexDirection: width >= 1000 ? 'row' : 'column' }]}>
         <Card style={cardStyle}><CardHeader><CardTitle>{vi ? 'Ảnh kiểm định' : 'Inspection image'}</CardTitle></CardHeader><CardContent style={styles.stack}>
-          <View style={styles.row}>{drafts.map((item, index) => <Button key={item.id} size="sm" variant={index === active ? 'default' : 'outline'} disabled={busy || !!editor} onPress={() => setActive(index)}>{item.angle} {item.result && item.reviews.every((review) => review !== 'pending') ? '✓' : ''}</Button>)}
+          <View style={styles.row}>{drafts.map((item, index) => <Button key={item.id} size="sm" variant={index === active ? 'default' : 'outline'} disabled={busy || !!editor} onPress={() => setActive(index)}>{`${item.angle}${item.result && item.reviews.every((review) => review !== 'pending') ? ' ✓' : ''}`}</Button>)}
             <Button testID="add-angle" variant="outline" size="sm" disabled={busy || !!recordId || !!editor || drafts.length >= 4} onPress={() => { invalidateSignature(); setDrafts((old) => [...old, newDraft(`View ${old.length + 1}`)]); setActive(drafts.length); }}>{vi ? '+ Góc chụp' : '+ View'}</Button>
             {drafts.length > 1 && <Button variant="outline" size="sm" disabled={busy || !!recordId || !!editor} onPress={() => { invalidateSignature(); setDrafts((old) => old.filter((item) => item.id !== draft.id)); setActive(Math.max(0, active - 1)); }}>{vi ? 'Xóa góc' : 'Remove view'}</Button>}</View>
           <Input label={vi ? 'Tên góc chụp' : 'View name'} value={draft.angle} disabled={busy || !!recordId} onChangeText={(angle) => { invalidateSignature(); updateDraft({ angle }); }} />
           <View style={styles.row}><Button variant="outline" disabled={busy || !!recordId} onPress={() => setCameraOpen(true)} leftIcon={<Camera size={16} color={colors.foreground} />}>{vi ? 'Camera' : 'Camera'}</Button><Button variant="outline" disabled={busy || !!recordId} onPress={upload} leftIcon={<ImagePlus size={16} color={colors.foreground} />}>{vi ? 'Tải ảnh' : 'Upload photo'}</Button></View>
-          {samples.length > 0 && <Select label={vi ? 'Ảnh test giữ riêng' : 'Held-out test sample'} options={samples.map((sample) => ({ value: sample.name, label: sample.name }))} value={selectedSample} disabled={busy || !!recordId} onValueChange={(name) => { const sample = samples.find((item) => item.name === name); if (sample) void openSample(sample); }} />}
+          {isPatchCore
+            ? (patchCoreSamples.length > 0 && <Select testID="patchcore-sample" label={vi ? 'Ảnh test giữ riêng (PatchCore)' : 'Held-out test sample (PatchCore)'} options={patchCoreSamples.map((sample) => ({ value: sample.name, label: `${sample.name} (${sample.kind})` }))} value={selectedSample} disabled={busy || !!recordId} onValueChange={(name) => { const sample = patchCoreSamples.find((item) => item.name === name); if (sample) void openSample(sample); }} />)
+            : (samples.length > 0 && <Select label={vi ? 'Ảnh test giữ riêng' : 'Held-out test sample'} options={samples.map((sample) => ({ value: sample.name, label: sample.name }))} value={selectedSample} disabled={busy || !!recordId} onValueChange={(name) => { const sample = samples.find((item) => item.name === name); if (sample) void openSample(sample); }} />)}
           {photo ? <View onLayout={(event)=>setFrameWidth(event.nativeEvent.layout.width)} style={{width:'100%',gap:8}}>
-            <View style={styles.row}><Button size="sm" variant="outline" disabled={zoom===1} onPress={()=>setZoom(1)}>{vi?'Vừa khung':'Fit'}</Button><Button size="sm" variant="outline" disabled={zoom===2} onPress={()=>setZoom(2)}>2×</Button><Button size="sm" variant="outline" disabled={zoom===3} onPress={()=>setZoom(3)}>3×</Button></View>
+            <View style={styles.row}><Button size="sm" variant="outline" disabled={zoom===1} onPress={()=>setZoom(1)}>{vi?'Vừa khung':'Fit'}</Button><Button size="sm" variant="outline" disabled={zoom===2} onPress={()=>setZoom(2)}>2×</Button><Button size="sm" variant="outline" disabled={zoom===3} onPress={()=>setZoom(3)}>3×</Button>
+              {result?.heatmapOverlayUri && !editor && <>
+                <Button testID="heatmap-on" size="sm" variant={showHeatmap ? 'default' : 'outline'} onPress={() => setShowHeatmap(true)}>{vi ? 'Heatmap' : 'Heatmap'}</Button>
+                <Button testID="heatmap-off" size="sm" variant={!showHeatmap ? 'default' : 'outline'} onPress={() => setShowHeatmap(false)}>{vi ? 'Ảnh gốc' : 'Original'}</Button>
+              </>}
+            </View>
             <ScrollView horizontal scrollEnabled={zoom>1&&!editor} contentContainerStyle={{flexGrow:1}}>
             <View style={{ width: frameWidth > 0 ? frameWidth * zoom : width - 64, aspectRatio: photo.width / photo.height, position: 'relative', backgroundColor: colors.muted, overflow: 'hidden' }}>
-            <Image source={{ uri: photo.uri }} style={StyleSheet.absoluteFill} resizeMode="contain" />
+            <Image source={{ uri: result?.heatmapOverlayUri && showHeatmap && !editor ? result.heatmapOverlayUri : photo.uri }} style={StyleSheet.absoluteFill} resizeMode="contain" />
             {result?.components.map((component, index) => <Overlay key={`part-${index}`} box={component.bbox} label={humanize(component.className)} color="#2563eb" />)}
-            {result?.findings.map((finding, index) => (draft.edits[index]?.bbox ?? finding.bbox) && <Overlay key={`finding-${index}`} box={(draft.edits[index]?.bbox ?? finding.bbox)!} label={draft.edits[index] ? humanize(draft.edits[index].category) : finding.label} color={reviews[index] === 'rejected' ? '#71717a' : '#dc2626'} />)}
+            {result?.findings.map((finding, index) => {
+              const showBox = Boolean(draft.edits[index]?.bbox ?? finding.bbox) && !(result.heatmapOverlayUri && showHeatmap && !editor && !draft.edits[index] && reviews[index] !== 'rejected');
+              return showBox && <Overlay key={`finding-${index}`} box={(draft.edits[index]?.bbox ?? finding.bbox)!} label={draft.edits[index] ? humanize(draft.edits[index].category) : finding.label} color={reviews[index] === 'rejected' ? '#71717a' : '#dc2626'} />;
+            })}
             {draft.manual.map((entry, index) => <Overlay key={`manual-${index}`} box={entry.bbox} label={humanize(entry.category)} color="#d97706" />)}
             {editor && <><Overlay box={editor.value.bbox} label={vi ? 'Vùng hiệu chỉnh' : 'Edited region'} color="#16a34a" /><AnnotationDrawLayer onDraw={(bbox) => setEditor((current) => current ? { ...current, drawn: true, value: { ...current.value, bbox } } : null)} /></>}
           </View></ScrollView></View> : <View style={[styles.emptyPhoto, { backgroundColor: colors.muted }]}><ImagePlus size={38} color={colors.mutedForeground} /><Text style={{ color: colors.mutedForeground }}>{vi ? 'Chưa chọn ảnh' : 'Select a photo to inspect'}</Text></View>}
           {draft.quality && <View style={styles.stack}><Badge variant={draft.quality.warnings.length ? 'warning' : 'success'}>{draft.quality.warnings.length ? (vi ? 'Cảnh báo chất lượng' : 'Quality warning') : (vi ? 'Ảnh qua kiểm tra chất lượng' : 'Image quality check passed')}</Badge><Text style={{ color: colors.mutedForeground }}>Sharpness {draft.quality.sharpness} · Brightness {draft.quality.brightness} · Highlights {(draft.quality.clippedHighlights * 100).toFixed(1)}%</Text>
           {draft.quality.warnings.length > 0 && <><Text style={{ color: colors.foreground }}>{draft.quality.warnings.map(warning => vi ? ({low_resolution:'Độ phân giải thấp',possible_blur:'Có thể bị mờ',too_dark:'Thiếu sáng',possible_glare:'Có thể chói sáng'}[warning] ?? humanize(warning)) : humanize(warning)).join(', ')}</Text><Input testID="quality-note" label={vi ? 'Lý do tiếp tục sử dụng ảnh' : 'Reason to continue with this image'} value={draft.qualityNote} disabled={!!recordId} onChangeText={(qualityNote) => { invalidateSignature(); updateDraft({ qualityNote }); }} /></>}</View>}
-          <Button loading={busy} disabled={!!recordId || !!editor || !taskValid || !photo || !selectedModel?.ready || (mode === 'assembly' && !rulesValid) || !Number.isFinite(confidence) || confidence < 0.05 || confidence > 0.95} onPress={scan} leftIcon={<Cpu size={16} color={colors.primaryForeground} />}>{vi ? 'Chạy model YOLO11' : 'Run trained YOLO11'}</Button>
+          <Button testID="run-inspection-btn" loading={busy} disabled={!!recordId || !!editor || !taskValid || !photo || (isPatchCore ? !selectedPatchCore?.ready : (!selectedModel?.ready || (mode === 'assembly' && !rulesValid) || !Number.isFinite(confidence) || confidence < 0.05 || confidence > 0.95))} onPress={scan} leftIcon={<Cpu size={16} color={colors.primaryForeground} />}>{isPatchCore ? (vi ? 'Chạy PatchCore kiểm tra bất thường' : 'Run PatchCore anomaly check') : (vi ? 'Chạy model YOLO11' : 'Run trained YOLO11')}</Button>
           {error ? <Alert variant="destructive" title={vi ? 'Không thể hoàn thành' : 'Inspection unavailable'} description={error} /> : null}
         </CardContent></Card>
         <Card style={cardStyle}><CardHeader><CardTitle>{vi ? 'Kết quả và xác nhận QC' : 'Findings and QC review'}</CardTitle></CardHeader><CardContent style={styles.stack}>
           {!result ? <Text style={{ color: colors.mutedForeground }}>{vi ? 'Kết quả xuất hiện sau khi model chạy thành công.' : 'Results appear after successful model inference.'}</Text> : <>
             <View style={styles.row}><Badge variant={result.findings.length ? 'warning' : 'success'}>{result.findings.length ? `${result.findings.length} ${vi ? 'nghi vấn' : 'findings'}` : (vi ? 'Không có phát hiện vượt ngưỡng' : 'No findings above threshold')}</Badge><Text style={{ color: colors.mutedForeground }}>{result.inferenceMs} ms · {result.modelVersion}</Text></View>
+            {result.anomalyScore !== undefined && result.threshold !== undefined && (
+              <View style={[styles.resultRow, { borderColor: colors.border }]}>
+                <Text style={{ flex: 1, color: colors.foreground }}>{vi ? 'Điểm bất thường PatchCore' : 'PatchCore anomaly score'}: {result.anomalyScore.toFixed(3)} / {vi ? 'Ngưỡng' : 'Threshold'}: {result.threshold.toFixed(3)}</Text>
+                <Badge variant={result.isAnomaly ? 'warning' : 'success'}>{result.isAnomaly ? (vi ? 'BẤT THƯỜNG' : 'ANOMALY') : (vi ? 'BÌNH THƯỜNG' : 'NORMAL')}</Badge>
+              </View>
+            )}
             {result.checks.map((check, index) => <View key={index} style={[styles.resultRow, { borderColor: colors.border }]}><Text style={{ flex: 1, color: colors.foreground }}>{humanize(check.component)}</Text><Badge variant={check.passed ? 'success' : 'warning'}>{check.observed}/{check.expected}</Badge></View>)}
             {result.findings.map((finding, index) => <View key={index} style={[styles.rule, { borderColor: colors.border }]}>
               <Text style={{ ...TYPOGRAPHY.label, color: colors.foreground }}>{draft.edits[index] ? humanize(draft.edits[index].category) : finding.label}</Text><Text style={{ color: colors.mutedForeground }}>{finding.source === 'template_rule' ? (vi ? 'Quy tắc mẫu kiểm định' : 'Template rule') : `${Math.round((finding.confidence ?? 0) * 100)}% confidence`}</Text><Text style={{ color: colors.mutedForeground }}>{finding.detail}</Text>
@@ -484,7 +611,9 @@ export default function TrainedInspectionScreen() {
             setPendingSwitch(null);
             if (!action) return;
             if (action.kind === 'mode') applyModeChange(action.next);
-            else applyProfileChange(action.next);
+            else if (action.kind === 'profile') applyProfileChange(action.next);
+            else if (action.kind === 'engine') applyEngineChange(action.next);
+            else applyCategoryChange(action.next);
           }}>{vi ? 'Xóa nháp & chuyển' : 'Discard & switch'}</Button>
         </View>
       }

@@ -42,7 +42,7 @@ def _image_thumbnail(image):
 def heldout_fingerprints():
     import cv2
     files = sorted(
-        path for path in WEIGHTS.glob('*/demo_images/*')
+        path for path in WEIGHTS.rglob('demo_images/*')
         if path.is_file() and path.suffix.lower() in {'.jpg', '.jpeg', '.png', '.webp'}
     )
     signature = tuple((str(p), p.stat().st_mtime_ns, p.stat().st_size) for p in files)

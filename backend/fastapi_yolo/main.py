@@ -39,12 +39,14 @@ from pydantic import BaseModel, ConfigDict, Field
 
 try:
     from .trained_vision import router as trained_router
+    from .patchcore_vision import router as patchcore_router
     from .workspace import WorkspaceStore, router as workspace_router, snapshot as workspace_snapshot
     from .enterprise import router as enterprise_router
     from .product import router as product_router
     from .observability import install as install_observability, error_payload, request_id
 except ImportError:
     from trained_vision import router as trained_router
+    from patchcore_vision import router as patchcore_router
     from workspace import WorkspaceStore, router as workspace_router, snapshot as workspace_snapshot
     from enterprise import router as enterprise_router
     from product import router as product_router
@@ -620,6 +622,7 @@ class VisionEngine:
 
 app = FastAPI(title=SERVICE_NAME, version=SERVICE_VERSION)
 app.include_router(trained_router)
+app.include_router(patchcore_router)
 app.include_router(workspace_router)
 app.include_router(enterprise_router)
 app.include_router(product_router)

@@ -65,15 +65,21 @@ Open **Trained AI inspection** from the Inspection screen. The four modes use lo
 
 ### Held-out evaluation
 
-| Mode / dataset | mAP50 | Deployment |
+| Mode / dataset | Metric | Deployment |
 |---|---:|---|
-| Surface · rolled steel (NEU-DET, 360 images) | 72.98% | Default surface profile |
-| Surface · expanded S2 (NEU-DET + GC10 + 3CAD, 949 images) | 56.59% | Experimental selectable profile |
-| Assembly · MVTec Screws (60 images) | 98.39% | Component detector and template rules |
-| Structure · specialist, product-family scoped test | 32.86% | Experimental, structural damage and contamination |
-| Electrical · baseline curated LOCO + MPDD (398-image combined evaluation) | 24.87% | Experimental baseline |
+| Surface · rolled steel (NEU-DET, 360 images) | **79.60%** unified mAP50 *(vs 77.37% baseline)* · single `yolo11s@512`: 74.44% Ultralytics mAP50 | Default steel profile (`surface_steel_wbf3`: n@320 + s@512 + m@512, ~261 ms CPU) |
+| Surface · expanded S2 (NEU-DET + GC10 + 3CAD, 949 images) | 56.59% mAP50 | Experimental selectable profile |
+| Assembly · MVTec Screws (60 images) | 98.39% mAP50 | Component detector and template rules |
+| Electrical · PatchCore (4 fixed product lines) | **96.26%** mean Image AUROC · **90.65%** Pixel AUROC | Selectable fixed-line engine (`mpdd_connector` 100.0%, `transistor` 99.9%, `cable` 99.3%, `splicing_connectors` 85.9%, ~176 ms CPU) |
+| Structure · PatchCore (7 fixed product lines) | **88.06%** mean Image AUROC · **93.29%** Pixel AUROC | Selectable fixed-line engine (`metal_plate` 100.0%, `metal_nut` 99.9%, `bracket_brown` 96.3%, `bracket_white` 94.6%) |
+| Structure · YOLO specialist, product-family scoped test | 32.86% mAP50 | Experimental general detector fallback |
+| Electrical · YOLO baseline curated LOCO + MPDD (398 images) | 24.87% mAP50 | Experimental general detector fallback |
 
-Choose **Surface type → Rolled steel (NEU-DET)** or **Aluminum / expanded metals (experimental)** before scanning. The S2 profile uses 768 px and its metrics cover the combined held-out dataset; this does not establish reliable detection on every metal or part. The structure specialist has AP50 25.58% for structural damage and 40.15% for surface contamination. The electrical baseline's 24.87% is the combined anomaly test mAP50, not a connector-only score. All AI findings require independent QC review. The 98.39% component mAP50 applies to the 13 screw/nut types on the MVTec Screws dataset.
+> **Metric note:** YOLO `mAP50` (box detection), Steel `WBF3` unified VOC all-point `mAP50` (`predict(conf=0.001, iou=0.6)`), and PatchCore `Image/Pixel AUROC` (unsupervised anomaly detection on fixed product lines trained only on `train/good`) measure different tasks and should only be compared within the same evaluation protocol.
+
+Choose **Surface type → Rolled steel (NEU-DET · WBF3)** or **Aluminum / expanded metals (experimental)** before scanning. If `backend/data/weights/surface_steel_highres/` companion checkpoints (`yolo11s_512_best.pt`, `yolo11m_512_best.pt`) are installed, `surface_profile=steel` automatically fuses all three models via Weighted Boxes Fusion (falling back cleanly to single `surface/best.pt` if absent). For **Structure** and **Electrical**, choose between **PatchCore (fixed product line)** — which renders a JET anomaly heatmap overlay, anomaly score vs calibrated threshold (with `0.85× / 1.00× / 1.15×` sensitivity presets), and localized contour boxes — and the **YOLO11** general detector. All AI findings require independent QC review.
+
+PatchCore and WBF3 serving endpoints: `GET /api/v1/trained/patchcore/categories`, `GET /api/v1/trained/patchcore/samples/{category}`, `POST /api/v1/trained/patchcore/predict`. Training and packaging scripts live in `backend/training/train_patchcore.py`, `backend/training/launch_patchcore.py`, `backend/training/train_surface_steel_highres.py`, and `backend/training/launch_surface_steel_highres.py`.
 
 The approved local demo checkpoints are installed by `python -m backend.training.install_demo_models --install` from the downloaded, SHA-verified artifacts. The structure specialist's checkpoint and metrics were recovered after a Kaggle packaging failure; its full dataset audit was unavailable. Both experimental models have explicit UI warnings.
 

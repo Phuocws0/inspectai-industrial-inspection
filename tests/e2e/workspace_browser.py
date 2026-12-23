@@ -135,7 +135,7 @@ with sync_playwright() as p:
             phone.get_by_role('button', name='Run trained YOLO11').click()
             phone.get_by_text('InspectAI-YOLO11/surface/S2', exact=False).wait_for(timeout=45000)
             phone.get_by_test_id('trained-surface-profile').click()
-            phone.get_by_text('Rolled steel (NEU-DET)', exact=True).last.click()
+            phone.get_by_text('Rolled steel (NEU-DET · WBF3)', exact=True).last.click()
             # A13: switching profile with unsaved results requires confirmation.
             phone.get_by_role('button', name='Discard & switch', exact=True).click()
             phone.get_by_text('Model ready', exact=True).wait_for(timeout=20000)

@@ -37,6 +37,12 @@ MODEL_CLASSES = {
     "electrical_specialist": {"connector_damage", "surface_contamination"},
 }
 MODEL_CLASSES["surface_expanded"] = MODEL_CLASSES["surface"].copy()
+MODEL_CLASSES["surface_steel_s"] = MODEL_CLASSES["surface"].copy()
+MODEL_CLASSES["surface_steel_m"] = MODEL_CLASSES["surface"].copy()
+STEEL_WBF_DIR = WEIGHTS / "surface_steel_highres"
+STEEL_CLASS_ORDER = ["surface_crack", "surface_inclusion", "surface_patch", "surface_pitting", "rolled_in_scale", "surface_scratch"]
+STEEL_WBF_WEIGHTS = (0.8, 1.0, 1.0)
+STEEL_WBF_IOU = 0.55
 FASTENER_CLASS_ORDER = ["long_lag_screw", "lag_screw", "wood_screw", "short_wood_screw", "shiny_screw", "black_screw", "nut_type_7", "bolt", "large_nut", "nut_type_10", "nut_type_11", "machine_screw", "short_machine_screw"]
 LABELS = {
     "surface_crack": "Crazing / network of surface cracks",
@@ -161,11 +167,92 @@ def quality(request: QualityRequest):
     return image_quality(decode_image(request.image_uri))
 
 
+def _box_iou_matrix(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    if len(a) == 0 or len(b) == 0:
+        return np.zeros((len(a), len(b)), dtype=np.float32)
+    ax1, ay1, ax2, ay2 = a[:, 0:1], a[:, 1:2], a[:, 2:3], a[:, 3:4]
+    bx1, by1, bx2, by2 = b[:, 0:1].T, b[:, 1:2].T, b[:, 2:3].T, b[:, 3:4].T
+    ix1, iy1 = np.maximum(ax1, bx1), np.maximum(ay1, by1)
+    ix2, iy2 = np.minimum(ax2, bx2), np.minimum(ay2, by2)
+    inter = np.maximum(0.0, ix2 - ix1) * np.maximum(0.0, iy2 - iy1)
+    area_a = np.maximum(0.0, ax2 - ax1) * np.maximum(0.0, ay2 - ay1)
+    area_b = np.maximum(0.0, bx2 - bx1) * np.maximum(0.0, by2 - by1)
+    return inter / np.maximum(area_a + area_b - inter, 1e-9)
+
+
+def wbf_fuse_boxes(model_boxes: list[np.ndarray], weights: tuple[float, ...] | list[float] | None = None, iou_thr: float = 0.55) -> np.ndarray:
+    """Class-aware Weighted Boxes Fusion across N models for normalized [x1, y1, x2, y2, conf, cls]."""
+    n_models = len(model_boxes)
+    if n_models == 0:
+        return np.zeros((0, 6), dtype=np.float32)
+    w_list = [1.0] * n_models if weights is None else list(weights)
+    w_sum = float(sum(w_list))
+    if w_sum <= 0:
+        raise ValueError("WBF weights must sum to > 0")
+
+    all_classes = {int(c) for arr in model_boxes if len(arr) for c in arr[:, 5]}
+    fused = []
+    for cls_id in sorted(all_classes):
+        candidates = []
+        for m_idx, arr in enumerate(model_boxes):
+            if len(arr) == 0:
+                continue
+            for row in arr[arr[:, 5].astype(int) == cls_id]:
+                candidates.append((float(row[4]), m_idx, row[:4].astype(np.float64)))
+        candidates.sort(key=lambda item: item[0], reverse=True)
+        clusters = []
+        cluster_boxes = []
+        for conf, m_idx, box in candidates:
+            best_idx = -1
+            if cluster_boxes:
+                ious = _box_iou_matrix(box[None, :], np.array(cluster_boxes, dtype=np.float64))[0]
+                arg = int(np.argmax(ious))
+                if ious[arg] >= iou_thr:
+                    best_idx = arg
+            weighted_conf = conf * w_list[m_idx]
+            if best_idx < 0:
+                clusters.append([(weighted_conf, m_idx, box)])
+                cluster_boxes.append(box.copy())
+            else:
+                clusters[best_idx].append((weighted_conf, m_idx, box))
+                ws = np.array([c[0] for c in clusters[best_idx]], dtype=np.float64)
+                bs = np.array([c[2] for c in clusters[best_idx]], dtype=np.float64)
+                cluster_boxes[best_idx] = (ws[:, None] * bs).sum(axis=0) / max(ws.sum(), 1e-9)
+        for members, avg_box in zip(clusters, cluster_boxes):
+            score = min(1.0, float(sum(c[0] for c in members) / w_sum))
+            fused.append([float(avg_box[0]), float(avg_box[1]), float(avg_box[2]), float(avg_box[3]), score, float(cls_id)])
+    if not fused:
+        return np.zeros((0, 6), dtype=np.float32)
+    out = np.array(fused, dtype=np.float32)
+    return out[np.argsort(-out[:, 4])]
+
+
+def steel_wbf_ready() -> bool:
+    return (
+        (WEIGHTS / "surface" / "best.pt").is_file()
+        and (WEIGHTS / "surface_steel_highres" / "yolo11s_512_best.pt").is_file()
+        and (WEIGHTS / "surface_steel_highres" / "yolo11m_512_best.pt").is_file()
+    )
+
+
 class ModelRegistry:
     def __init__(self):
         self.models = {}
         self.revisions = {}
         self.lock = threading.Lock()
+
+    def _load_unlocked(self, name, weight):
+        stat = weight.stat()
+        revision = (stat.st_ino, stat.st_mtime_ns, stat.st_size)
+        if name not in self.models or self.revisions.get(name) != revision:
+            from ultralytics import YOLO
+            model = YOLO(str(weight))
+            actual = set(model.names.values())
+            if actual != MODEL_CLASSES[name]:
+                raise ValueError(f"Checkpoint class names differ from the {name} dataset contract.")
+            self.models[name] = model
+            self.revisions[name] = revision
+        return self.models[name]
 
     def predict(self, name, frame, size, confidence, iou):
         weight = WEIGHTS / name / "best.pt"
@@ -173,17 +260,7 @@ class ModelRegistry:
             raise HTTPException(503, f"Trained {name} model weights are not installed.")
         with self.lock:
             try:
-                stat = weight.stat()
-                revision = (stat.st_ino, stat.st_mtime_ns, stat.st_size)
-                if name not in self.models or self.revisions.get(name) != revision:
-                    from ultralytics import YOLO
-                    model = YOLO(str(weight))
-                    actual = set(model.names.values())
-                    if actual != MODEL_CLASSES[name]:
-                        raise ValueError(f"Checkpoint class names differ from the {name} dataset contract.")
-                    self.models[name] = model
-                    self.revisions[name] = revision
-                model = self.models[name]
+                model = self._load_unlocked(name, weight)
                 results = model.predict(source=frame, imgsz=size, conf=confidence, iou=iou, device=DEVICE, verbose=False)
             except HTTPException:
                 raise
@@ -202,6 +279,57 @@ class ModelRegistry:
                     boxes.append({"className": category, "confidence": round(float(box.conf[0].item()), 4),
                                   "bbox": {"x": x1, "y": y1, "width": x2 - x1, "height": y2 - y1}})
             return boxes
+
+    def predict_steel_wbf(self, frame, confidence, iou):
+        specs = [
+            ("surface", WEIGHTS / "surface" / "best.pt", 320),
+            ("surface_steel_s", WEIGHTS / "surface_steel_highres" / "yolo11s_512_best.pt", 512),
+            ("surface_steel_m", WEIGHTS / "surface_steel_highres" / "yolo11m_512_best.pt", 512),
+        ]
+        for name, path, _ in specs:
+            if not path.is_file():
+                raise HTTPException(503, f"Steel WBF checkpoint {name} is not installed.")
+        # Use a lower candidate floor before fusion so cross-model consensus boxes survive.
+        cand_conf = min(0.05, float(confidence))
+        cand_iou = max(0.55, float(iou))
+        per_model = []
+        with self.lock:
+            try:
+                for name, path, size in specs:
+                    model = self._load_unlocked(name, path)
+                    results = model.predict(source=frame, imgsz=size, conf=cand_conf, iou=cand_iou, device=DEVICE, verbose=False)
+                    rows = []
+                    for result in results:
+                        if result.boxes is None:
+                            continue
+                        for box in result.boxes:
+                            cat_name = model.names[int(box.cls[0].item())]
+                            cls_idx = STEEL_CLASS_ORDER.index(cat_name)
+                            x1, y1, x2, y2 = map(float, box.xyxyn[0].tolist())
+                            x1, y1, x2, y2 = max(0.0, x1), max(0.0, y1), min(1.0, x2), min(1.0, y2)
+                            if x2 <= x1 or y2 <= y1:
+                                continue
+                            rows.append([x1, y1, x2, y2, float(box.conf[0].item()), float(cls_idx)])
+                    per_model.append(np.array(rows, dtype=np.float32) if rows else np.zeros((0, 6), dtype=np.float32))
+            except HTTPException:
+                raise
+            except Exception as error:
+                raise HTTPException(503, f"Steel WBF inference failed: {error}") from error
+        fused = wbf_fuse_boxes(per_model, weights=STEEL_WBF_WEIGHTS, iou_thr=STEEL_WBF_IOU)
+        boxes = []
+        for row in fused:
+            score = float(row[4])
+            if score < float(confidence):
+                continue
+            x1, y1, x2, y2 = max(0.0, float(row[0])), max(0.0, float(row[1])), min(1.0, float(row[2])), min(1.0, float(row[3]))
+            if x2 <= x1 or y2 <= y1:
+                continue
+            boxes.append({
+                "className": STEEL_CLASS_ORDER[int(row[5])],
+                "confidence": round(score, 4),
+                "bbox": {"x": x1, "y": y1, "width": x2 - x1, "height": y2 - y1},
+            })
+        return boxes
 
 
 registry = ModelRegistry()
@@ -285,6 +413,31 @@ def model_configuration(mode, surface_profile: SurfaceProfile = "steel"):
     name, size, domain = MODES[mode]
     if mode == "surface" and surface_profile == "expanded":
         name, size, domain = "surface_expanded", 768, "Expanded metal surface imagery (NEU-DET, GC10, 3CAD)"
+    if mode == "surface" and surface_profile == "steel" and steel_wbf_ready():
+        wbf_metrics_path = WEIGHTS / "surface_steel_highres" / "metrics.json"
+        wbf_raw = json.loads(wbf_metrics_path.read_text()) if wbf_metrics_path.is_file() else None
+        metrics = None
+        if wbf_raw and "unified_eval_test" in wbf_raw:
+            wbf_test = wbf_raw["unified_eval_test"]["wbf_all_3"]
+            base_test = wbf_raw["unified_eval_test"]["single_baseline_320"]
+            s_test = wbf_raw.get("ultralytics_test", {}).get("yolo11s_512", {})
+            metrics = {
+                "precision": float(s_test.get("precision", 0.0)),
+                "recall": float(s_test.get("recall", 0.0)),
+                "map50": float(wbf_test["map50"]),
+                "map50_95": float(wbf_test["map50_95"]),
+                "evaluation_scope": (
+                    f"NEU-DET test (360 imgs): WBF3 unified mAP50 {wbf_test['map50']*100:.1f}% "
+                    f"vs baseline {base_test['map50']*100:.1f}% (P/R from yolo11s@512 Ultralytics eval)"
+                ),
+            }
+        return (
+            name,
+            512,
+            "NEU-DET steel surface imagery (WBF3 ensemble: n@320 + s@512 + m@512)",
+            "InspectAI-YOLO11/surface_steel_wbf3",
+            metrics,
+        )
     specialist = f'{mode}_specialist'
     if mode in ('structure', 'electrical') and (WEIGHTS / specialist / 'best.pt').is_file() and (WEIGHTS / specialist / 'metrics.json').is_file():
         name = specialist
@@ -368,7 +521,10 @@ def trained_predict(request: TrainedRequest):
         raise HTTPException(422, "An assembly inspection template is required.")
     image = decode_image(request.image_uri)
     name, size, domain, version, _ = model_configuration(request.mode, request.surface_profile)
-    predictions = registry.predict(name, image, size, request.confidence_threshold, request.iou_threshold)
+    if request.mode == "surface" and request.surface_profile == "steel" and version == "InspectAI-YOLO11/surface_steel_wbf3":
+        predictions = registry.predict_steel_wbf(image, request.confidence_threshold, request.iou_threshold)
+    else:
+        predictions = registry.predict(name, image, size, request.confidence_threshold, request.iou_threshold)
     components, checks = [], []
     if request.mode == "assembly":
         components = predictions
